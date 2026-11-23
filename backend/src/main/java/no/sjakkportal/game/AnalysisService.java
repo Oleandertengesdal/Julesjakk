@@ -16,9 +16,10 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Stores the summary of a Stockfish analysis computed in a player's browser. The server cannot
- * re-run the engine, so it accepts the numbers only from the game's players or an admin and checks
- * that they are at least well-formed and cover exactly the moves of the game.
+ * Stores a Stockfish analysis computed in a player's browser. The server cannot re-run the engine, so it
+ * accepts evaluations only from the game's players or an admin, checks that they are well-formed and cover
+ * exactly the moves of the game, and then computes accuracy, average loss and the move grades itself
+ * ({@link AccuracyCalculator}). Percentages sent by the browser are ignored.
  */
 @Service
 public class AnalysisService {
@@ -30,8 +31,17 @@ public class AnalysisService {
     public record MoveAnalysis(Integer ply, Integer cp, Integer mate, String best, String classification) {
     }
 
+    /** The accuracy and loss fields are accepted for older browsers but not used: the server computes them. */
     public record AnalysisPayload(String engine, Integer depth, BigDecimal whiteAccuracy, BigDecimal blackAccuracy,
-                                  Integer whiteAcpl, Integer blackAcpl, List<MoveAnalysis> moves) {
+                                  Integer whiteAcpl, Integer blackAcpl, List<MoveAnalysis> moves, Integer startCp) {
+    }
+
+    /** Version of the scoring method written to {@code game_analysis.scoring_version}. */
+    public static final int SCORING_VERSION = 2;
+
+    /** An analysis scored by the server: graded moves, accuracy, loss and counts per side. */
+    record Scored(List<MoveAnalysis> moves, BigDecimal whiteAccuracy, BigDecimal blackAccuracy, int whiteAcpl, int blackAcpl,
+                  int[][] counts) {
     }
 
     public record AnalysisView(long gameId, String engine, int depth, BigDecimal whiteAccuracy, BigDecimal blackAccuracy,
@@ -61,10 +71,60 @@ public class AnalysisService {
         validate(payload, game.plyCount);
 
         boolean whiteMovesFirst = game.initialFen == null || game.initialFen.contains(" w ");
+        Scored scored = score(payload.moves(), payload.startCp(), whiteMovesFirst);
+        int[][] counts = scored.counts();
+        String movesJson;
+        try {
+            movesJson = objectMapper.writeValueAsString(scored.moves());
+        } catch (JsonProcessingException e) {
+            throw new ChessException(ErrorCode.ANALYSIS_INVALID);
+        }
+        // One statement, so several browsers saving at once still leave exactly one row.
+        jdbc.sql("""
+                        INSERT INTO game_analysis (game_id, engine, depth, white_accuracy, black_accuracy, white_acpl, black_acpl,
+                            white_brilliancies, black_brilliancies, white_inaccuracies, black_inaccuracies,
+                            white_mistakes, black_mistakes, white_blunders, black_blunders, moves, submitted_by,
+                            scoring_version, start_cp)
+                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?, ?, ?)
+                        ON CONFLICT (game_id) DO UPDATE SET engine = EXCLUDED.engine, depth = EXCLUDED.depth,
+                            white_accuracy = EXCLUDED.white_accuracy, black_accuracy = EXCLUDED.black_accuracy,
+                            white_acpl = EXCLUDED.white_acpl, black_acpl = EXCLUDED.black_acpl,
+                            white_brilliancies = EXCLUDED.white_brilliancies, black_brilliancies = EXCLUDED.black_brilliancies,
+                            white_inaccuracies = EXCLUDED.white_inaccuracies, black_inaccuracies = EXCLUDED.black_inaccuracies,
+                            white_mistakes = EXCLUDED.white_mistakes, black_mistakes = EXCLUDED.black_mistakes,
+                            white_blunders = EXCLUDED.white_blunders, black_blunders = EXCLUDED.black_blunders,
+                            moves = EXCLUDED.moves, submitted_by = EXCLUDED.submitted_by,
+                            scoring_version = EXCLUDED.scoring_version, start_cp = EXCLUDED.start_cp,
+                            version = game_analysis.version + 1, created_at = now()""")
+                .params(gameId, Sanitizer.plainText(payload.engine(), 40), payload.depth(), scored.whiteAccuracy(),
+                        scored.blackAccuracy(), scored.whiteAcpl(), scored.blackAcpl(),
+                        counts[0][0], counts[1][0], counts[0][1], counts[1][1], counts[0][2], counts[1][2], counts[0][3], counts[1][3],
+                        movesJson, actor.id(), SCORING_VERSION, payload.startCp())
+                .update();
+        return get(gameId);
+    }
+
+    /**
+     * Grades the moves that were not the engine's choice and computes accuracy, loss and counts.
+     * Used when saving and when re-scoring stored analyses, so both give the same answer.
+     */
+    static Scored score(List<MoveAnalysis> moves, Integer startCp, boolean whiteMovesFirst) {
+        int[] cps = new int[moves.size() + 1];
+        cps[0] = startCp == null ? AccuracyCalculator.INITIAL_CP : startCp;
+        for (int i = 0; i < moves.size(); i++) {
+            MoveAnalysis move = moves.get(i);
+            cps[i + 1] = AccuracyCalculator.plyCentipawns(move.cp(), move.mate(), move.ply(), whiteMovesFirst);
+        }
+        List<MoveAnalysis> graded = new java.util.ArrayList<>();
         int[][] counts = new int[2][4];   // [white, black] x [brilliant, inaccuracy, mistake, blunder]
-        for (MoveAnalysis move : payload.moves()) {
+        for (int i = 0; i < moves.size(); i++) {
+            MoveAnalysis move = moves.get(i);
             boolean whiteMoved = (move.ply() % 2 == 1) == whiteMovesFirst;
-            int column = switch (move.classification()) {
+            String grade = AccuracyCalculator.ENGINE_CHOICE_GRADES.contains(move.classification())
+                    ? move.classification()
+                    : AccuracyCalculator.grade(cps[i], cps[i + 1], whiteMoved);
+            graded.add(new MoveAnalysis(move.ply(), move.cp(), move.mate(), move.best(), grade));
+            int column = switch (grade) {
                 case "BRILLIANT" -> 0;
                 case "INACCURACY" -> 1;
                 case "MISTAKE" -> 2;
@@ -75,33 +135,12 @@ public class AnalysisService {
                 counts[whiteMoved ? 0 : 1][column]++;
             }
         }
-        String movesJson;
-        try {
-            movesJson = objectMapper.writeValueAsString(payload.moves());
-        } catch (JsonProcessingException e) {
-            throw new ChessException(ErrorCode.ANALYSIS_INVALID);
-        }
-        // One statement, so several browsers saving at once still leave exactly one row.
-        jdbc.sql("""
-                        INSERT INTO game_analysis (game_id, engine, depth, white_accuracy, black_accuracy, white_acpl, black_acpl,
-                            white_brilliancies, black_brilliancies, white_inaccuracies, black_inaccuracies,
-                            white_mistakes, black_mistakes, white_blunders, black_blunders, moves, submitted_by)
-                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?::jsonb, ?)
-                        ON CONFLICT (game_id) DO UPDATE SET engine = EXCLUDED.engine, depth = EXCLUDED.depth,
-                            white_accuracy = EXCLUDED.white_accuracy, black_accuracy = EXCLUDED.black_accuracy,
-                            white_acpl = EXCLUDED.white_acpl, black_acpl = EXCLUDED.black_acpl,
-                            white_brilliancies = EXCLUDED.white_brilliancies, black_brilliancies = EXCLUDED.black_brilliancies,
-                            white_inaccuracies = EXCLUDED.white_inaccuracies, black_inaccuracies = EXCLUDED.black_inaccuracies,
-                            white_mistakes = EXCLUDED.white_mistakes, black_mistakes = EXCLUDED.black_mistakes,
-                            white_blunders = EXCLUDED.white_blunders, black_blunders = EXCLUDED.black_blunders,
-                            moves = EXCLUDED.moves, submitted_by = EXCLUDED.submitted_by,
-                            version = game_analysis.version + 1, created_at = now()""")
-                .params(gameId, Sanitizer.plainText(payload.engine(), 40), payload.depth(), payload.whiteAccuracy(),
-                        payload.blackAccuracy(), payload.whiteAcpl(), payload.blackAcpl(),
-                        counts[0][0], counts[1][0], counts[0][1], counts[1][1], counts[0][2], counts[1][2], counts[0][3], counts[1][3],
-                        movesJson, actor.id())
-                .update();
-        return get(gameId);
+        AccuracyCalculator.Score score = AccuracyCalculator.score(cps, whiteMovesFirst);
+        return new Scored(graded, percent(score.white()), percent(score.black()), score.whiteAcpl(), score.blackAcpl(), counts);
+    }
+
+    private static BigDecimal percent(Double value) {
+        return BigDecimal.valueOf(value == null ? 100 : value).setScale(2, java.math.RoundingMode.HALF_UP);
     }
 
     @Transactional(readOnly = true)
@@ -130,9 +169,10 @@ public class AnalysisService {
     private static void validate(AnalysisPayload payload, int plyCount) {
         boolean ok = payload.engine() != null && !Sanitizer.plainText(payload.engine(), 40).isBlank()
                 && payload.depth() != null && payload.depth() >= 1 && payload.depth() <= 60
-                && percentage(payload.whiteAccuracy()) && percentage(payload.blackAccuracy())
-                && payload.whiteAcpl() != null && payload.whiteAcpl() >= 0 && payload.whiteAcpl() <= 100_000
-                && payload.blackAcpl() != null && payload.blackAcpl() >= 0 && payload.blackAcpl() <= 100_000
+                && optionalPercentage(payload.whiteAccuracy()) && optionalPercentage(payload.blackAccuracy())
+                && (payload.whiteAcpl() == null || payload.whiteAcpl() >= 0 && payload.whiteAcpl() <= 100_000)
+                && (payload.blackAcpl() == null || payload.blackAcpl() >= 0 && payload.blackAcpl() <= 100_000)
+                && (payload.startCp() == null || Math.abs(payload.startCp()) <= 100_000)
                 && payload.moves() != null && payload.moves().size() == plyCount;
         if (ok) {
             for (int i = 0; i < payload.moves().size() && ok; i++) {
@@ -149,7 +189,7 @@ public class AnalysisService {
         }
     }
 
-    private static boolean percentage(BigDecimal value) {
-        return value != null && value.signum() >= 0 && value.compareTo(BigDecimal.valueOf(100)) <= 0;
+    private static boolean optionalPercentage(BigDecimal value) {
+        return value == null || value.signum() >= 0 && value.compareTo(BigDecimal.valueOf(100)) <= 0;
     }
 }

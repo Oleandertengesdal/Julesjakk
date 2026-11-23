@@ -355,7 +355,8 @@ class GameApiTest extends ApiIntegrationTest {
 
             mvc.perform(as(get("/api/games/" + id + "/analysis"), perToken))
                     .andExpect(status().isOk())
-                    .andExpect(jsonPath("$.whiteAccuracy").value(91.5))
+                    // Computed by the server from the evaluations (all +0.30 here), not the 91.5 the browser claimed.
+                    .andExpect(jsonPath("$.whiteAccuracy").value(100.0))
                     .andExpect(jsonPath("$.moves.length()").value(7));
         }
 

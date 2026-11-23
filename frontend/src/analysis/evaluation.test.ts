@@ -1,6 +1,6 @@
+import { Chess } from 'chess.js';
 import { describe, expect, it } from 'vitest';
 import {
-  accuracyFromWinDrop,
   classifyMove,
   summarize,
   toWhitePov,
@@ -36,19 +36,6 @@ describe('toWhitePov', () => {
   });
 });
 
-describe('accuracyFromWinDrop', () => {
-  it('is about 100 for a move that loses nothing and falls with the size of the mistake', () => {
-    expect(accuracyFromWinDrop(0)).toBeGreaterThan(99.9);
-    expect(accuracyFromWinDrop(10)).toBeLessThan(accuracyFromWinDrop(5));
-    expect(accuracyFromWinDrop(60)).toBeLessThan(10);
-  });
-
-  it('stays within 0 and 100, even for a move that gained (engine noise)', () => {
-    expect(accuracyFromWinDrop(-15)).toBe(100);
-    expect(accuracyFromWinDrop(100)).toBeGreaterThanOrEqual(0);
-  });
-});
-
 describe('classifyMove', () => {
   const equal = { cp: 0 };
 
@@ -61,7 +48,8 @@ describe('classifyMove', () => {
     expect(grade(-10)).toBe('EXCELLENT');
     expect(grade(-40)).toBe('GOOD');
     expect(grade(-80)).toBe('INACCURACY');
-    expect(grade(-170)).toBe('MISTAKE');
+    expect(grade(-120)).toBe('MISTAKE');
+    expect(grade(-170)).toBe('BLUNDER');
     expect(grade(-500)).toBe('BLUNDER');
   });
 
@@ -112,6 +100,28 @@ describe('summarize', () => {
     expect(summary.whiteAccuracy).toBeLessThanOrEqual(100);
     expect(summary.blackAccuracy).toBeGreaterThanOrEqual(0);
     expect(summary.depth).toBe(16);
+  });
+
+  it('scores a one-blunder game the Lichess way, not as a plain average', () => {
+    const chess = new Chess();
+    const game = ['e4', 'e5', 'Nf3', 'f6'].map((san) => {
+      const fenBefore = chess.fen();
+      const m = chess.move(san);
+      return { uci: m.from + m.to, fenBefore };
+    });
+    const scores = [15, 25, 20, 30, 350].map((cp): PositionEval => ({ score: { cp }, best: null }));
+    const summary = summarize(scores, game, 16);
+    // Black's other move was perfect, yet the one bad move pulls the game below 50 % instead of shaving off a few points.
+    expect(summary.blackAccuracy).toBeLessThan(50);
+    expect(summary.whiteAccuracy).toBeGreaterThan(95);
+    expect(summary.moves[3].classification).toBe('BLUNDER');
+    expect(summary.startCp).toBeUndefined();
+  });
+
+  it('reports the starting evaluation when the game began from a set-up position', () => {
+    const fen = '4k3/8/8/8/8/8/4P3/4K3 w - - 0 1';
+    const summary = summarize([{ score: { cp: 350 }, best: 'e2e4' }, { score: { cp: 340 }, best: 'e8d7' }], [{ uci: 'e2e4', fenBefore: fen }], 12);
+    expect(summary.startCp).toBe(350);
   });
 
   it('refuses mismatched input instead of producing a wrong report', () => {

@@ -28,7 +28,12 @@ The interface is in Norwegian (bokmål); code and documentation are in English.
   and the TV, and when a flag falls it offers to register the loss on time ([how](docs/ARCHITECTURE.md#chess-clock)).
 - **Analysis**:
   - Stockfish 19 (WebAssembly) runs in a Web Worker on the viewer's device.
-  - The analysis gives accuracy per player, move grades (brilliant → blunder), the turning points and an evaluation graph.
+  - The analysis gives each player's accuracy (computed exactly as on Lichess) and an estimated playing
+    strength for the game. It also grades every move (brilliant → blunder) and shows the turning points
+    and an evaluation graph ([how](docs/ARCHITECTURE.md#accuracy-and-estimated-rating)).
+  - Every mistake gets a short explanation and a green arrow for the better move.
+  - Drag pieces on a finished game's board to try your own variations, with Stockfish's verdict at once.
+  - The *Motor* tab on live and finished games shows Stockfish's top three lines as the game goes on.
   - It is saved, so each game only needs analysing once.
 - **TV mode** (`/tv`): a full-screen board for the living room that follows the live game over WebSocket,
   with both clocks when a phone is used as the chess clock. Press F for full screen and E for the evaluation bar.
@@ -139,8 +144,8 @@ to create an invite code for the family.
 ### Tests
 
 ```bash
-cd backend && ./gradlew test             # 1129 tests against the PostgreSQL from docker compose
-cd frontend && npm test                  # 227 tests, including the engine driver against real Stockfish
+cd backend && ./gradlew test             # 1143 tests against the PostgreSQL from docker compose
+cd frontend && npm test                  # 264 tests, including the engine driver against real Stockfish
 cd frontend && npm run coverage          # the same, with coverage; fails below 93 % of lines
 cd frontend && npm run build             # type-check and production build
 ```

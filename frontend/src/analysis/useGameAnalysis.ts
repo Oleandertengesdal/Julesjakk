@@ -50,7 +50,9 @@ export function useGameAnalysis(game: Game | null, canSave: boolean) {
       const summary: AnalysisSummary = summarize(evals, game.moves.map((m, i) => ({ uci: m.uci, fenBefore: fens[i] })), ANALYSIS_DEPTH);
       setAnalysis(summary);
       if (canSave) {
-        await api.put(`/api/games/${game.id}/analysis`, { engine: 'Stockfish 19 (lite)', ...summary });
+        // The server grades and scores the evaluations itself; show its numbers so everyone sees the same.
+        const saved = await api.put<SavedAnalysis>(`/api/games/${game.id}/analysis`, { engine: 'Stockfish 19 (lite)', ...summary });
+        if (saved && Array.isArray(saved.moves)) setAnalysis(saved);
       }
     } catch (e) {
       setError(e instanceof ApiError ? e : new ApiError(0, 'CHESS-CLIENT-002', 'Analysen stoppet uventet. Prøv igjen.', null));

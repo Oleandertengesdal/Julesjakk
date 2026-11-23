@@ -186,8 +186,8 @@ flowchart LR
   Page["Match page"] -->|"useGameAnalysis"| Driver["EngineDriver<br/>(queue, FEN check, timeouts)"]
   Driver -->|"postMessage UCI"| W["Web Worker<br/>stockfish-19-lite-single.js"]
   W -->|"info / bestmove"| Driver
-  Driver --> Eval["evaluation.ts<br/>win%, accuracy, grades"]
-  Eval -->|"PUT /api/games/{id}/analysis"| API["API"]
+  Driver --> Eval["evaluation.ts + accuracy.ts<br/>grades, accuracy"]
+  Eval -->|"PUT /api/games/{id}/analysis<br/>per-move evaluations"| API["API: AccuracyCalculator<br/>re-scores and stores"]
 ```
 
 - **The build.**
@@ -196,20 +196,21 @@ flowchart LR
   - It needs no `SharedArrayBuffer`, so no COOP/COEP headers. If the page *is* cross-origin isolated,
     the multi-threaded build is used instead.
 - **The driver.**
-  - `EngineDriver` speaks UCI: `uci` → `isready` → `position fen …` → `go depth 14`.
+  - `EngineDriver` speaks UCI: `uci` → `isready` → `setoption name MultiPV value n` → `position fen …` → `go depth d`.
   - It serialises requests through a queue, so one worker serves the whole page.
-  - It rejects malformed FEN before it reaches the engine.
+  - `evaluate()` gives one position's best move and score (the game analysis, depth 14).
+  - `analyse()` streams the top lines (MultiPV, up to 5) after every completed depth, and can be
+    cancelled: a cancelled search sends `stop`, reports nothing more, and the next one starts at once.
+    The live engine tab uses three lines to depth 18.
+  - It rejects malformed FEN before it reaches the engine, and answers checkmate and stalemate itself.
   - Its tests run against the real Node build of the same engine.
-- **The maths** follows Lichess's published formulas, so the numbers feel familiar:
-  - win% = `50 + 50·(2/(1+e^(−0.00368208·cp)) − 1)`; a forced mate counts as 100 or 0;
-  - move accuracy = `103.1668·e^(−0.04354·Δwin%) − 3.1669`, capped to 0–100, and 100 when nothing was lost;
-  - game accuracy is the mean of move accuracies;
-  - ACPL is centipawns lost per move, capped at 1000.
-- **Grades**, by win% given away:
+- **Accuracy and average loss** are computed as described in
+  [Accuracy and estimated rating](#accuracy-and-estimated-rating).
+- **Grades**, by win% given away (on the same capped scale as accuracy; Lichess's thresholds):
 
   | Win% lost | Grade |
   |-----------|-------|
-  | ≥ 20 | blunder |
+  | ≥ 15 | blunder |
   | ≥ 10 | mistake |
   | ≥ 5 | inaccuracy |
   | ≥ 2 | good |
@@ -218,12 +219,69 @@ flowchart LR
   The engine's own move is *best*. It is *brilliant* when it is also a sacrifice (a non-pawn piece
   left where it can be taken for less) that keeps the mover at ≥ 50 %.
 - **Turning points** are moves that swing the win chance by at least 8 percentage points.
-- **Live evaluation** in TV mode and on live games runs the same engine at a lower depth, on the viewer's device.
+- **Explanations.** Selecting a graded move shows a short note built from the saved analysis: the
+  evaluation before and after, the opponent's best reply (when it mates or takes a piece), a mate or
+  capture the better move had, and the better move itself, which is also drawn as a green arrow.
+- **Own variations.** On a finished game's board anyone can drag pieces. The game's own next move
+  follows the game; any other legal move starts a variation, and Stockfish analyses it live. Tapping
+  one of the engine's lines plays its first move. The game itself never changes; *Tilbake til partiet*
+  or Escape returns to it.
+- **The engine tab** (*Motor*) on live and finished games shows the evaluation, the depth reached and
+  the top three lines in normal notation, with an arrow for each first move. It runs on the viewer's
+  device and only while the tab is open. On a live game the lines are for watching: they cannot be
+  played on the real board.
+- **TV mode** keeps its single-line evaluation bar (E).
 
 ![A finished game with its analysis](images/game-analysis.png)
 
 *The saved analysis of a game.* Each move has a grade symbol (★ best, !! brilliant, ?! inaccuracy,
 ? mistake). Below the board and moves are the turning points and the win-chance graph.
+
+## Accuracy and estimated rating
+
+**Accuracy** follows Lichess's own code exactly (lila `AccuracyPercent.gameAccuracy` and scalachess
+`WinPercent`), so the numbers mean the same as on Lichess:
+
+- Evaluations are capped at ±10 pawns, and a mate counts as the cap. So the win chance is
+  `50 + 50·(2/(1+e^(−0.00368208·cp)) − 1)`, between about 2.5 % and 97.5 %.
+- A move's accuracy is `103.1668·e^(−0.04354·Δwin%) − 3.1669 + 1`, kept between 0 and 100, and 100
+  when the mover lost nothing. The +1 is Lichess's allowance for imperfect analysis.
+- A side's game accuracy is the average of two means of its move accuracies:
+  - **volatility-weighted:** each move weighs the standard deviation of the win chance in a window
+    around it (window of 2–8 positions, by game length; weights kept between 0.5 and 12). Moves in
+    sharp positions count more than shuffling in a dead-equal one;
+  - **harmonic:** this is what makes a single blunder expensive. A plain average lets twenty easy
+    moves hide one disaster.
+- The starting position counts as +0.15, as on Lichess; a game from a set-up position uses the engine's
+  evaluation of it (`startCp`).
+- Average centipawn loss is centipawns lost per move, each capped at 10 pawns.
+
+The first version of Sjakkportal used a plain average with mates as 100 %. That inflated accuracy
+badly: a game with one game-losing blunder could still score 87 % (Lichess's method gives 50 %).
+
+**The server computes the numbers.** The browser sends the per-move evaluations; `AccuracyCalculator`
+grades every move that was not the engine's own choice and computes accuracy and loss itself. Accuracy
+and loss sent by a browser are ignored. The browser has the same code (`analysis/accuracy.ts`) to show
+numbers before saving. Both are tested against the same vectors (`accuracy-vectors.json`), produced by a
+line-by-line port of Lichess's code (`docs/accuracy-reference.py`).
+
+**Re-scoring.** `game_analysis.scoring_version` records the method. At start-up `AnalysisRescorer`
+re-scores every row with an older version from its stored per-move evaluations, one row per short
+transaction, so the statistics and badges move to the new numbers by themselves.
+
+**Estimated rating** ("Spilte som (anslag)") is a rough guide, computed in the browser:
+
+1. Game accuracy is turned into a rating along a piecewise-linear curve: 50 % → 600, 60 % → 850,
+   70 % → 1150, 80 % → 1500, 85 % → 1700, 90 % → 1950, 95 % → 2250, 100 % → 2550. The anchors follow
+   published comparisons of accuracy and rating at similar engine depth. GM Larry Kaufman found that
+   on Chess.com one accuracy point is worth roughly 93–97 rating points; the curve is gentler at the top.
+2. One game is weak evidence, so the figure is blended with the player's rating before the game
+   (1200 when unrated): `rating + w·(figure − rating)`, with `w = moves / (moves + 25)`. A 25-move game
+   counts half, a 75-move game three quarters.
+3. It is withheld below ten moves of the player, kept between 100 and 2700, and rounded to 25.
+
+So a 1200 player's flawless 25-move game reads 1875, not 2600; an 80 % game over 40 moves reads 1375. A single game can never put a
+family player at master strength; a long, clean game moves the estimate a long way.
 
 ## Chess clock
 

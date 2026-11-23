@@ -4,7 +4,7 @@ import { ApiError } from '../lib/api';
 import { START_FEN } from '../lib/chess';
 import type { Game } from '../lib/types';
 import { drop } from '../test/boardMock';
-import { evaluate } from '../test/engineMock';
+import { analyse, evaluate } from '../test/engineMock';
 import { adminRef, adminUser, kari, kariUser, makeAnalysis, makeGame, makeMatchup, makeUser, ola, olaUser, per, playMoves, SCHOLARS_MATE } from '../test/fixtures';
 import { mockApi, renderPage, type Routes } from '../test/harness';
 import { emit } from '../test/liveMock';
@@ -72,9 +72,72 @@ describe('a finished game', () => {
     expect(screen.getByRole('button', { name: 'Nf6, Bukk' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Vendepunkter' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: /3… Nf6/ }));
-    expect(screen.getByText(/er bukk/)).toBeInTheDocument();
-    expect(screen.getByText(/Stockfish foretrakk g7g6/)).toBeInTheDocument();
+    expect(screen.getByText('Nf6 er en bukk.')).toBeInTheDocument();
+    expect(screen.getByText('Stillingen gikk fra +0.6 til M1. Nå kan hvit sette matt i 1. Bedre var g6.')).toBeInTheDocument();
+    // The green arrow shows the better move from where the knight stood.
+    expect(board('recap-17')).toHaveAttribute('data-arrows', JSON.stringify(['g7g6']));
     expect(screen.getByRole('meter', { name: 'Stilling' })).toBeInTheDocument();
+  });
+
+  it('estimates how strongly each side played, only when the game was long enough', async () => {
+    const long = playMoves(...'e4 e5 Nf3 Nc6 Bb5 a6 Ba4 Nf6 O-O Be7 Re1 b5 Bb3 d6 c3 O-O h3 Nb8 d4 Nbd7 c4 c6 cxb5 axb5 Nc3 Bb7'.split(' '));
+    const analysis = makeAnalysis({ whiteAccuracy: 90, blackAccuracy: 60,
+      moves: long.map((m) => ({ ply: m.ply, cp: 20, mate: null, best: null, classification: 'EXCELLENT' })) });
+    await open(finished({ moves: long, plyCount: long.length, currentFen: long.at(-1)!.fen, whiteRatingBefore: 1300, blackRatingBefore: 1250 }),
+      { get: [['/api/games/17/analysis', analysis]] });
+    const row = (await screen.findByText('Spilte som (anslag)')).closest('tr')!;
+    const [white, black] = within(row).getAllByRole('cell').map((c) => c.textContent);
+    expect(white).toMatch(/^ca\. \d+$/);
+    expect(Number(white!.slice(4))).toBeGreaterThan(1300);
+    expect(Number(black!.slice(4))).toBeLessThan(1250);
+  });
+
+  it('withholds the estimate for a short game', async () => {
+    await open(finished(), { get: [['/api/games/17/analysis', makeAnalysis()]] });
+    const row = (await screen.findByText('Spilte som (anslag)')).closest('tr')!;
+    expect(within(row).getAllByText('for kort')).toHaveLength(2);
+  });
+
+  it('lets you play your own moves from any position and see what Stockfish says, then go back', async () => {
+    const { user } = await open(finished());
+    await user.click(screen.getByRole('button', { name: 'Til start' }));
+    // The game's own move just follows the game.
+    act(() => { expect(drop('recap-17', 'e2', 'e4')).toBe(true); });
+    expect(screen.getByText('Trekk 1 av 4')).toBeInTheDocument();
+    // Another move starts a variation; the game itself is untouched.
+    act(() => { expect(drop('recap-17', 'c7', 'c5', 'bP')).toBe(true); });
+    const box = screen.getByLabelText('Egen variant');
+    expect(within(box).getByRole('button', { name: /c5/ })).toBeInTheDocument();
+    expect(await screen.findByRole('meter', { name: 'Stilling' })).toBeInTheDocument();
+    expect(analyse).toHaveBeenLastCalledWith(playMoves('e4', 'c5')[1].fen, expect.anything(), expect.any(Function));
+    // Illegal moves are refused.
+    act(() => { expect(drop('recap-17', 'e4', 'e6')).toBe(false); });
+    // Stockfish's lines can be played straight from the engine tab.
+    await user.click(screen.getByRole('tab', { name: 'Motor' }));
+    const lines = await screen.findAllByRole('button', { name: /^Spill / });
+    await user.click(lines[0]);
+    expect(within(screen.getByLabelText('Egen variant')).getAllByRole('button')).toHaveLength(3);
+    // Stepping back inside the variation, then leaving it.
+    await user.click(screen.getByRole('button', { name: 'Forrige trekk' }));
+    expect(board('recap-17')).toHaveAttribute('data-fen', playMoves('e4', 'c5')[1].fen);
+    await user.click(screen.getByRole('button', { name: 'Tilbake til partiet' }));
+    expect(screen.queryByLabelText('Egen variant')).toBeNull();
+    expect(board('recap-17')).toHaveAttribute('data-fen', SCHOLARS_MATE[0].fen);
+  });
+
+  it('leaves a variation with Escape or by picking a move of the game', async () => {
+    const { user } = await open(finished());
+    act(() => { drop('recap-17', 'a7', 'a6', 'bP'); });
+    expect(screen.queryByLabelText('Egen variant')).toBeNull(); // the game is over: no Black move here
+    await user.click(screen.getByRole('button', { name: 'Forrige trekk' }));
+    act(() => { expect(drop('recap-17', 'g2', 'g3')).toBe(true); });
+    expect(screen.getByLabelText('Egen variant')).toBeInTheDocument();
+    fireEvent.keyDown(window, { key: 'Escape' });
+    expect(screen.queryByLabelText('Egen variant')).toBeNull();
+    act(() => { drop('recap-17', 'g2', 'g3'); });
+    await user.click(screen.getByRole('button', { name: 'e5' }));
+    expect(screen.queryByLabelText('Egen variant')).toBeNull();
+    expect(board('recap-17')).toHaveAttribute('data-fen', SCHOLARS_MATE[1].fen);
   });
 
   it('runs Stockfish on request and saves the analysis for everyone', async () => {
@@ -235,8 +298,15 @@ describe('a live game', () => {
     const { user, api } = await open(live(), { user: adminUser, post: [['/api/admin/games/17/feature', live({ featured: true })]] });
     await user.click(screen.getByRole('button', { name: 'Snu brettet' }));
     expect(board('live-17')).toHaveAttribute('data-orientation', 'black');
-    await user.click(screen.getByRole('button', { name: 'Vis Stockfish' }));
+    await user.click(screen.getByRole('tab', { name: 'Motor' }));
     expect(await screen.findByRole('meter', { name: 'Stilling' })).toBeInTheDocument();
+    // The top three lines, in notation, with an arrow for each first move.
+    expect(await screen.findByRole('list', { name: 'Beste fortsettelser' })).toHaveTextContent('1. a3');
+    expect(JSON.parse(board('live-17').getAttribute('data-arrows')!)).toHaveLength(3);
+    // During a live game the lines are for watching: they cannot be played on the real board.
+    expect(screen.queryByRole('button', { name: /^Spill / })).toBeNull();
+    await user.click(screen.getByRole('tab', { name: 'Trekk' }));
+    expect(screen.queryByRole('meter')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Vis på TV' }));
     expect(api.post).toHaveBeenCalledWith('/api/admin/games/17/feature', { featured: true });
     expect(await screen.findByRole('button', { name: 'Fjern fra TV' })).toBeInTheDocument();

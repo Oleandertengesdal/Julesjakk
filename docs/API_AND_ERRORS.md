@@ -94,7 +94,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 | POST | `/api/games/{id}/start` | Participant | | SCHEDULED tournament game → LIVE |
 | POST | `/api/games/{id}/report` | Participant | `result`, optional `pgn`, `termination` | Result for a SCHEDULED tournament game |
 | GET | `/api/games/{id}/analysis` | Player | | Saved Stockfish analysis; 404 when there is none |
-| PUT | `/api/games/{id}/analysis` | Participant | `engine`, `depth`, accuracies, ACPL, `moves[]` | Validated against the game; one analysis per game, a later save replaces it |
+| PUT | `/api/games/{id}/analysis` | Participant | `engine`, `depth`, `moves[]` (`ply`, `cp`, `mate`, `best`, `classification`), optional `startCp` | Validated against the game. The server grades the moves that were not the engine's choice and computes accuracy and ACPL itself ([how](ARCHITECTURE.md#accuracy-and-estimated-rating)); accuracy and ACPL in the body are ignored. One analysis per game, a later save replaces it. Returns the stored analysis |
 | POST | `/api/games/import` | Player | `url` (Lichess/Chess.com) or `pgn` | Both players must be linked family members. FINISHED and unrated |
 
 ### Tournaments

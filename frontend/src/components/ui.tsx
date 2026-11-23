@@ -149,7 +149,7 @@ export function Form({ results }: { results: string[] }) {
   const label: Record<string, string> = { W: 'S', D: 'R', L: 'T' };
   const word: Record<string, string> = { W: 'seier', D: 'remis', L: 'tap' };
   return (
-    <span className="inline-flex gap-1" aria-label={`Siste partier: ${results.map((r) => word[r]).join(', ')}`}>
+    <span className="inline-flex flex-wrap gap-1" aria-label={`Siste partier: ${results.map((r) => word[r]).join(', ')}`}>
       {results.map((r, i) => (
         <span key={i} className={`grid h-6 w-6 place-items-center rounded text-xs font-bold ${tone[r]}`} aria-hidden="true">{label[r]}</span>
       ))}

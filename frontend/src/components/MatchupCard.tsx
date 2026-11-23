@@ -9,7 +9,7 @@ export function MatchupCard({ matchup }: { matchup: Matchup }) {
   return (
     <section aria-labelledby="matchup-title" className="rounded-lg bg-spruce p-5 text-snow sm:p-6">
       <h2 id="matchup-title" className="sr-only">Før partiet</h2>
-      <div className="grid grid-cols-[1fr_auto_1fr] items-start gap-4">
+      <div className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-start gap-3 sm:gap-4">
         <div>
           <PlayerLink player={playerA} className="text-xl text-snow" />
           <p className="text-3xl font-extrabold tabular text-birch">{matchup.ratingA}</p>
@@ -34,9 +34,9 @@ export function MatchupCard({ matchup }: { matchup: Matchup }) {
           <div className="bg-walnut" style={{ width: `${b}%` }} />
         </div>
         <p className="mt-2 flex justify-between gap-2 text-sm">
-          <span>{playerA.displayName} vinner {a} %</span>
-          <span>Remis {draw} %</span>
-          <span>{playerB.displayName} vinner {b} %</span>
+          <span>{playerA.displayName} vinner {a}&nbsp;%</span>
+          <span>Remis {draw}&nbsp;%</span>
+          <span>{playerB.displayName} vinner {b}&nbsp;%</span>
         </p>
       </div>
 

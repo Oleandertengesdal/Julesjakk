@@ -4,7 +4,7 @@ import { parseInfo, parseBestMove } from './uci';
 describe('parseInfo', () => {
   it('reads depth, centipawn score and principal variation', () => {
     const info = parseInfo('info depth 14 seldepth 20 multipv 1 score cp 34 nodes 12345 nps 900000 time 13 pv e2e4 e7e5 g1f3');
-    expect(info).toEqual({ depth: 14, score: { cp: 34 }, pv: ['e2e4', 'e7e5', 'g1f3'] });
+    expect(info).toEqual({ depth: 14, multipv: 1, score: { cp: 34 }, pv: ['e2e4', 'e7e5', 'g1f3'] });
   });
 
   it('reads mate scores in both directions', () => {
@@ -24,8 +24,9 @@ describe('parseInfo', () => {
     }
   });
 
-  it('only keeps the first line of a multi-pv search', () => {
-    expect(parseInfo('info depth 10 multipv 2 score cp 10 pv d2d4')).toBeNull();
+  it('says which line of a multi-pv search an info line belongs to', () => {
+    expect(parseInfo('info depth 10 multipv 2 score cp 10 pv d2d4')).toEqual({ depth: 10, multipv: 2, score: { cp: 10 }, pv: ['d2d4'] });
+    expect(parseInfo('info depth 10 score cp 10 pv d2d4')?.multipv).toBe(1);
   });
 });
 

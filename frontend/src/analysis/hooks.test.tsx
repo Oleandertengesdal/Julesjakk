@@ -2,8 +2,9 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../lib/api';
 import { makeGame, SCHOLARS_MATE } from '../test/fixtures';
-import { evaluate, terminate } from '../test/engineMock';
+import { analyse, cancel, evaluate, terminate } from '../test/engineMock';
 import { useGameAnalysis } from './useGameAnalysis';
+import { useEngineLines } from './useEngineLines';
 import { useLiveEval } from './useLiveEval';
 
 vi.mock('./engine', () => import('../test/engineMock'));
@@ -51,6 +52,25 @@ describe('useLiveEval', () => {
     await waitFor(() => expect(result.current?.best).toBe('e2e4'));
     rerender({ fen: SCHOLARS_MATE[1].fen, on: true });
     expect(evaluate).toHaveBeenLastCalledWith(SCHOLARS_MATE[1].fen, 10);
+    rerender({ fen: SCHOLARS_MATE[1].fen, on: false });
+    expect(result.current).toBeNull();
+    expect(terminate).toHaveBeenCalled();
+    unmount();
+  });
+});
+
+describe('useEngineLines', () => {
+  it('streams lines for the position, stops the old search when the position changes, and shuts the engine down', async () => {
+    analyse.mockClear(); cancel.mockClear();
+    const { result, rerender, unmount } = renderHook(({ fen, on }) => useEngineLines(fen, on), { initialProps: { fen: SCHOLARS_MATE[0].fen, on: false } });
+    expect(result.current).toBeNull();
+    expect(analyse).not.toHaveBeenCalled();
+    rerender({ fen: SCHOLARS_MATE[0].fen, on: true });
+    await waitFor(() => expect(result.current?.lines).toHaveLength(3));
+    expect(analyse).toHaveBeenLastCalledWith(SCHOLARS_MATE[0].fen, { depth: 18, lines: 3 }, expect.any(Function));
+    rerender({ fen: SCHOLARS_MATE[1].fen, on: true });
+    expect(cancel).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(result.current?.fen).toBe(SCHOLARS_MATE[1].fen));
     rerender({ fen: SCHOLARS_MATE[1].fen, on: false });
     expect(result.current).toBeNull();
     expect(terminate).toHaveBeenCalled();

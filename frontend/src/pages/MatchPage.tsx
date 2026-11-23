@@ -4,17 +4,20 @@ import { Chess, type Square } from 'chess.js';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { Area, AreaChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts';
+import { estimateRating } from '../analysis/accuracy';
 import { winPercent } from '../analysis/evaluation';
+import { explainMove } from '../analysis/explain';
+import { useEngineLines } from '../analysis/useEngineLines';
 import { useGameAnalysis, type GameAnalysis } from '../analysis/useGameAnalysis';
-import { useLiveEval } from '../analysis/useLiveEval';
 import { Board } from '../components/Board';
+import { EnginePanel, lineArrows } from '../components/EnginePanel';
 import { ProblemScreen } from '../components/ErrorScreens';
 import { EvalBar } from '../components/EvalBar';
 import { MatchupCard } from '../components/MatchupCard';
-import { Button, Delta, ErrorNotice, LiveDot, Loading, PlayerLink, SelectField } from '../components/ui';
+import { Button, Delta, ErrorNotice, LiveDot, Loading, PlayerLink, SelectField, Tabs } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { capturedPieces, START_FEN } from '../lib/chess';
+import { capturedPieces, START_FEN, uciLineToSan, type SanMove } from '../lib/chess';
 import { CATEGORY_LABEL, CLASSIFICATION_LABEL, formatDateTime, resultMark, STATUS_LABEL, TERMINATION_LABEL } from '../lib/format';
 import { useTopic } from '../lib/live';
 import { useApi } from '../lib/useApi';
@@ -139,7 +142,7 @@ function Scheduled({ game, canAct, onChange }: { game: Game; canAct: boolean; on
   }
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
       {preview.data && <MatchupCard matchup={preview.data} />}
       {canAct ? (
         <section className="flex flex-col gap-5">
@@ -168,12 +171,13 @@ function Scheduled({ game, canAct, onChange }: { game: Game; canAct: boolean; on
 function Live({ game, canAct, onChange, onConflict }: { game: Game; canAct: boolean; onChange: (g: Game) => void; onConflict: () => void }) {
   const fen = game.currentFen ?? START_FEN;
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
-  const [showEval, setShowEval] = useState(false);
+  const [tab, setTab] = useState<'moves' | 'engine'>('moves');
+  const engineOn = tab === 'engine';
   const [promotion, setPromotion] = useState<{ from: string; to: string } | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [finishResult, setFinishResult] = useState<GameResult | ''>('');
   const [termination, setTermination] = useState<Termination>('RESIGNATION');
-  const evaluation = useLiveEval(fen, showEval);
+  const lines = useEngineLines(fen, engineOn);
   const captured = capturedPieces(fen);
   const last = game.moves.at(-1);
 
@@ -223,16 +227,16 @@ function Live({ game, canAct, onChange, onConflict }: { game: Game; canAct: bool
     }
   }
 
-  const arrows = evaluation?.best ? [{ startSquare: evaluation.best.slice(0, 2), endSquare: evaluation.best.slice(2, 4), color: 'rgba(46, 122, 87, 0.75)' }] : [];
+  const arrows = engineOn ? lineArrows(lines) : [];
   const top = orientation === 'white' ? game.black : game.white;
   const bottom = orientation === 'white' ? game.white : game.black;
 
   return (
-    <div className="grid gap-8 lg:grid-cols-[minmax(0,34rem)_1fr]">
+    <div className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,34rem)_1fr]">
       <div className="flex flex-col gap-2">
         <p className="flex items-center justify-between gap-2 text-sm"><span className="font-semibold">{top.displayName}</span><span className="text-slate">{orientation === 'white' ? captured.byBlack.join(' ') : captured.byWhite.join(' ')}</span><PlayerClock clock={game.clock} side={orientation === 'white' ? 'BLACK' : 'WHITE'} /></p>
         <div className="flex gap-2">
-          {showEval && <EvalBar score={evaluation?.score ?? null} orientation={orientation} />}
+          {engineOn && <EvalBar score={lines?.lines[0]?.score ?? null} orientation={orientation} />}
           <div className="flex-1">
             <Board fen={fen} orientation={orientation} lastMoveUci={last?.uci} arrows={arrows} onMove={canAct ? onMove : undefined} id={`live-${game.id}`} />
           </div>
@@ -250,7 +254,6 @@ function Live({ game, canAct, onChange, onConflict }: { game: Game; canAct: bool
         )}
         <div className="mt-2 flex flex-wrap gap-2">
           <Button variant="quiet" onClick={() => setOrientation(orientation === 'white' ? 'black' : 'white')}>Snu brettet</Button>
-          <Button variant="quiet" onClick={() => setShowEval(!showEval)}>{showEval ? 'Skjul Stockfish' : 'Vis Stockfish'}</Button>
           {canAct && game.timeControl && (
             <Link to={`/matches/${game.id}/klokke`} className="inline-flex items-center rounded-md bg-spruce px-4 py-2 font-semibold text-snow hover:bg-spruce-2">
               Åpne sjakkur
@@ -259,7 +262,10 @@ function Live({ game, canAct, onChange, onConflict }: { game: Game; canAct: bool
         </div>
       </div>
       <div className="flex flex-col gap-6">
-        <MoveList game={game} />
+        <div className="flex flex-col gap-4">
+          <Tabs label="Visning" value={tab} onChange={setTab} options={[{ value: 'moves', label: 'Trekk' }, { value: 'engine', label: 'Motor' }]} />
+          {engineOn ? <EnginePanel fen={fen} update={lines} /> : <MoveList game={game} />}
+        </div>
         <ErrorNotice error={error} />
         {canAct && (
           <section className="flex flex-col gap-3 border-t border-mist pt-4">
@@ -376,78 +382,178 @@ function MoveList({ game, analysis, current, onSelect }: { game: Game; analysis?
   );
 }
 
+interface Variation {
+  /** The main-line ply the variation branches from. */
+  base: number;
+  moves: SanMove[];
+}
+
+const MISTAKES = ['INACCURACY', 'MISTAKE', 'BLUNDER'];
+
 function Recap({ game, canSave }: { game: Game; canSave: boolean }) {
   const { analysis, progress, error, run } = useGameAnalysis(game, canSave && game.status === 'FINISHED');
   const [ply, setPly] = useState(game.plyCount);
-  const fen = ply === 0 ? START_FEN : game.moves[ply - 1].fen;
+  const [variation, setVariation] = useState<Variation | null>(null);
+  const [step, setStep] = useState(0);
+  const [tab, setTab] = useState<'moves' | 'engine'>('moves');
+  const mainFen = (p: number) => (p === 0 ? START_FEN : game.moves[p - 1].fen);
+  const fen = variation ? (step > 0 ? variation.moves[step - 1].fen : mainFen(variation.base)) : mainFen(ply);
+  const engineOn = tab === 'engine' || variation !== null;
+  const lines = useEngineLines(fen, engineOn);
 
-  useEffect(() => setPly(game.plyCount), [game.plyCount]);
+  useEffect(() => { setPly(game.plyCount); setVariation(null); }, [game.plyCount]);
+
+  const goTo = useCallback((p: number) => {
+    setVariation(null);
+    setPly(Math.max(0, Math.min(game.plyCount, p)));
+  }, [game.plyCount]);
+  const back = useCallback(() => {
+    if (variation) setStep((s) => Math.max(0, s - 1));
+    else setPly((p) => Math.max(0, p - 1));
+  }, [variation]);
+  const forward = useCallback(() => {
+    if (variation) setStep((s) => Math.min(variation.moves.length, s + 1));
+    else setPly((p) => Math.min(game.plyCount, p + 1));
+  }, [variation, game.plyCount]);
+
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if ((event.target as HTMLElement)?.tagName === 'INPUT') return;
-      if (event.key === 'ArrowLeft') setPly((p) => Math.max(0, p - 1));
-      if (event.key === 'ArrowRight') setPly((p) => Math.min(game.plyCount, p + 1));
-      if (event.key === 'Home') setPly(0);
-      if (event.key === 'End') setPly(game.plyCount);
+      const tag = (event.target as HTMLElement)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (event.key === 'ArrowLeft') back();
+      if (event.key === 'ArrowRight') forward();
+      if (event.key === 'Home') goTo(0);
+      if (event.key === 'End') goTo(game.plyCount);
+      if (event.key === 'Escape') setVariation(null);
     }
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [game.plyCount]);
+  }, [back, forward, goTo, game.plyCount]);
 
-  const moveAnalysis = analysis && ply > 0 ? analysis.moves[ply - 1] : null;
-  const score = analysis ? (ply === 0 ? { cp: 0 } : moveAnalysis ? toScore(moveAnalysis) : null) : null;
-  const nextBest = analysis && ply < game.plyCount ? analysis.moves[ply]?.best : null;
-  const arrows = nextBest ? [{ startSquare: nextBest.slice(0, 2), endSquare: nextBest.slice(2, 4), color: 'rgba(46, 122, 87, 0.75)' }] : [];
+  /** Plays a move on the review board: the game's own next move follows the game, anything else starts or extends a variation. */
+  function play(uci: string): boolean {
+    const [move] = uciLineToSan(fen, [uci], 1);
+    if (!move) return false;
+    if (!variation && game.moves[ply]?.uci === move.uci) {
+      setPly(ply + 1);
+      return true;
+    }
+    if (variation) {
+      setVariation({ base: variation.base, moves: [...variation.moves.slice(0, step), move] });
+      setStep(step + 1);
+    } else {
+      setVariation({ base: ply, moves: [move] });
+      setStep(1);
+    }
+    return true;
+  }
+
+  function onDrop(from: string, to: string, piece: string): boolean {
+    const promotes = piece.toLowerCase().endsWith('p') && (to[1] === '8' || to[1] === '1');
+    return play(from + to + (promotes ? 'q' : ''));
+  }
+
+  const moveAnalysis = !variation && analysis && ply > 0 ? analysis.moves[ply - 1] : null;
+  const savedScore = analysis && !variation ? (ply === 0 ? { cp: 15 } : moveAnalysis ? toScore(moveAnalysis) : null) : null;
+  const barScore = engineOn ? (lines?.lines[0]?.score ?? savedScore) : savedScore;
+  const showBar = analysis !== null || engineOn;
+  const betterMove = moveAnalysis && MISTAKES.includes(moveAnalysis.classification) ? moveAnalysis.best : null;
+  const arrows = engineOn
+    ? lineArrows(lines)
+    : betterMove ? [{ startSquare: betterMove.slice(0, 2), endSquare: betterMove.slice(2, 4), color: 'rgba(46, 122, 87, 0.8)' }] : [];
+  const lastMove = variation ? (step > 0 ? variation.moves[step - 1].uci : variation.base > 0 ? game.moves[variation.base - 1].uci : undefined)
+    : ply > 0 ? game.moves[ply - 1].uci : undefined;
+  const explanation = moveAnalysis && analysis ? explainMove({
+    fenBefore: mainFen(ply - 1), san: game.moves[ply - 1].san, classification: moveAnalysis.classification,
+    best: moveAnalysis.best, reply: analysis.moves[ply]?.best ?? null,
+    before: ply === 1 ? { cp: 15 } : toScore(analysis.moves[ply - 2]), after: toScore(moveAnalysis),
+  }) : null;
 
   return (
-    <section aria-labelledby="gjennomgang" className="grid gap-8 lg:grid-cols-[minmax(0,34rem)_1fr]">
+    <section aria-labelledby="gjennomgang" className="grid grid-cols-[minmax(0,1fr)] gap-8 lg:grid-cols-[minmax(0,34rem)_1fr]">
       <div className="flex flex-col gap-3">
         <h2 id="gjennomgang" className="sr-only">Gjennomgang</h2>
         <div className="flex gap-2">
-          {analysis && <EvalBar score={score} />}
-          <div className="flex-1"><Board fen={fen} lastMoveUci={ply > 0 ? game.moves[ply - 1].uci : undefined} arrows={arrows} id={`recap-${game.id}`} /></div>
+          {showBar && <EvalBar score={barScore} />}
+          <div className="flex-1"><Board fen={fen} lastMoveUci={lastMove} arrows={arrows} onMove={onDrop} id={`recap-${game.id}`} /></div>
         </div>
         <div className="flex items-center justify-between gap-2">
           <div className="flex gap-1">
-            <Button variant="quiet" aria-label="Til start" onClick={() => setPly(0)}>|‹</Button>
-            <Button variant="quiet" aria-label="Forrige trekk" onClick={() => setPly(Math.max(0, ply - 1))}>‹</Button>
-            <Button variant="quiet" aria-label="Neste trekk" onClick={() => setPly(Math.min(game.plyCount, ply + 1))}>›</Button>
-            <Button variant="quiet" aria-label="Til slutt" onClick={() => setPly(game.plyCount)}>›|</Button>
+            <Button variant="quiet" aria-label="Til start" onClick={() => goTo(0)}>|‹</Button>
+            <Button variant="quiet" aria-label="Forrige trekk" onClick={back}>‹</Button>
+            <Button variant="quiet" aria-label="Neste trekk" onClick={forward}>›</Button>
+            <Button variant="quiet" aria-label="Til slutt" onClick={() => goTo(game.plyCount)}>›|</Button>
           </div>
-          <span className="text-sm text-slate tabular">Trekk {Math.ceil(ply / 2)} av {Math.ceil(game.plyCount / 2)}</span>
+          <span className="text-sm text-slate tabular">
+            {variation ? 'Egen variant' : `Trekk ${Math.ceil(ply / 2)} av ${Math.ceil(game.plyCount / 2)}`}
+          </span>
         </div>
-        {moveAnalysis && (
-          <p className="text-sm">
-            <span className="font-semibold">{game.moves[ply - 1].san}</span> er {CLASSIFICATION_LABEL[moveAnalysis.classification]?.toLowerCase()}.
-            {moveAnalysis.best && moveAnalysis.classification !== 'BEST' && moveAnalysis.classification !== 'BRILLIANT' && ` Stockfish foretrakk ${moveAnalysis.best}.`}
-          </p>
+        {variation ? (
+          <VariationBox variation={variation} step={step} onStep={setStep} onLeave={() => goTo(variation.base)} />
+        ) : explanation ? (
+          <div className="rounded-md bg-mist/60 px-3 py-2 text-sm" aria-live="polite">
+            <p className="font-semibold">{explanation.headline}</p>
+            {explanation.detail.length > 0 && <p className="mt-0.5 text-ink">{explanation.detail.join(' ')}</p>}
+            {betterMove && <p className="mt-1 text-xs text-slate">Den grønne pilen viser det bedre trekket.</p>}
+          </div>
+        ) : (
+          <p className="text-sm text-slate">Flytt brikkene på brettet for å prøve egne trekk. Stockfish vurderer dem med en gang.</p>
         )}
       </div>
-      <div className="flex flex-col gap-6">
-        <MoveList game={game} analysis={analysis} current={ply} onSelect={setPly} />
-        {analysis && error && <ErrorNotice error={error} />}
-        {analysis ? (
-          <AnalysisSummaryView game={game} analysis={analysis} onSelect={setPly} />
+      <div className="flex flex-col gap-4">
+        <Tabs label="Visning" value={tab} onChange={setTab} options={[{ value: 'moves', label: 'Trekk og analyse' }, { value: 'engine', label: 'Motor' }]} />
+        {tab === 'engine' ? (
+          <EnginePanel fen={fen} update={lines} onPlay={(uci) => { play(uci); }} />
         ) : (
-          game.status === 'FINISHED' && (
-            <div className="border-t border-mist pt-4">
-              <h3 className="text-lg font-extrabold text-spruce">Analyse</h3>
-              <p className="mt-1 text-slate">Stockfish går gjennom hvert trekk her i nettleseren. Det tar omtrent et halvt minutt.</p>
-              {progress === null ? (
-                <Button variant="primary" className="mt-3" onClick={run}>Analyser med Stockfish</Button>
-              ) : (
-                <div className="mt-3" role="progressbar" aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100} aria-label="Analyse">
-                  <div className="h-2 overflow-hidden rounded-full bg-mist"><div className="h-full bg-spruce transition-[width]" style={{ width: `${progress * 100}%` }} /></div>
-                  <p className="mt-1 text-sm text-slate tabular">{Math.round(progress * 100)} %</p>
+          <div className="flex flex-col gap-6">
+            <MoveList game={game} analysis={analysis} current={variation ? undefined : ply} onSelect={goTo} />
+            {analysis && error && <ErrorNotice error={error} />}
+            {analysis ? (
+              <AnalysisSummaryView game={game} analysis={analysis} onSelect={goTo} />
+            ) : (
+              game.status === 'FINISHED' && (
+                <div className="border-t border-mist pt-4">
+                  <h3 className="text-lg font-extrabold text-spruce">Analyse</h3>
+                  <p className="mt-1 text-slate">Stockfish går gjennom hvert trekk her i nettleseren. Det tar omtrent et halvt minutt.</p>
+                  {progress === null ? (
+                    <Button variant="primary" className="mt-3" onClick={run}>Analyser med Stockfish</Button>
+                  ) : (
+                    <div className="mt-3" role="progressbar" aria-valuenow={Math.round(progress * 100)} aria-valuemin={0} aria-valuemax={100} aria-label="Analyse">
+                      <div className="h-2 overflow-hidden rounded-full bg-mist"><div className="h-full bg-spruce transition-[width]" style={{ width: `${progress * 100}%` }} /></div>
+                      <p className="mt-1 text-sm text-slate tabular">{Math.round(progress * 100)} %</p>
+                    </div>
+                  )}
+                  <div className="mt-3"><ErrorNotice error={error} /></div>
                 </div>
-              )}
-              <div className="mt-3"><ErrorNotice error={error} /></div>
-            </div>
-          )
+              )
+            )}
+          </div>
         )}
       </div>
     </section>
   );
+}
+
+/** The moves of the player's own variation, with a way back to the game. */
+function VariationBox({ variation, step, onStep, onLeave }: { variation: Variation; step: number; onStep: (s: number) => void; onLeave: () => void }) {
+  return (
+    <div className="flex flex-col gap-2 rounded-md border border-mist px-3 py-2 text-sm" aria-label="Egen variant">
+      <p className="text-slate">Egen variant fra {variation.base === 0 ? 'startstillingen' : `trekk ${Math.ceil(variation.base / 2)}`}. Partiet er ikke endret.</p>
+      <p className="flex flex-wrap gap-x-1">
+        {variation.moves.map((m, i) => (
+          <button key={i} type="button" onClick={() => onStep(i + 1)}
+            className={`rounded px-1 font-semibold ${step === i + 1 ? 'bg-spruce text-snow' : 'hover:bg-mist'}`}>
+            {m.number && <span className={step === i + 1 ? '' : 'text-slate'}>{m.number} </span>}{m.san}
+          </button>
+        ))}
+      </p>
+      <Button variant="secondary" className="self-start" onClick={onLeave}>Tilbake til partiet</Button>
+    </div>
+  );
+}
+
+function estimateLabel(value: number | null): string {
+  return value === null ? 'for kort' : `ca. ${value}`;
 }
 
 function toScore(move: { cp: number | null; mate: number | null }) {
@@ -456,6 +562,11 @@ function toScore(move: { cp: number | null; mate: number | null }) {
 
 function AnalysisSummaryView({ game, analysis, onSelect }: { game: Game; analysis: GameAnalysis; onSelect: (ply: number) => void }) {
   const data = useMemo(() => [{ ply: 0, white: 50 }, ...analysis.moves.map((m) => ({ ply: m.ply, white: winPercent(toScore(m)) }))], [analysis]);
+  const whiteMoves = Math.ceil(game.plyCount / 2);
+  const estimates = {
+    white: estimateRating({ accuracy: analysis.whiteAccuracy, moves: whiteMoves, ratingBefore: game.whiteRatingBefore }),
+    black: estimateRating({ accuracy: analysis.blackAccuracy, moves: game.plyCount - whiteMoves, ratingBefore: game.blackRatingBefore }),
+  };
   const count = (side: 0 | 1, classification: string) =>
     analysis.moves.filter((m, i) => i % 2 === side && m.classification === classification).length;
 
@@ -498,6 +609,10 @@ function AnalysisSummaryView({ game, analysis, onSelect }: { game: Game; analysi
         <tbody className="divide-y divide-mist">
           <tr><th scope="row" className="py-1.5 text-left font-semibold">Nøyaktighet</th><td className="text-lg font-extrabold">{analysis.whiteAccuracy.toFixed(1)} %</td><td className="text-lg font-extrabold">{analysis.blackAccuracy.toFixed(1)} %</td></tr>
           <tr><th scope="row" className="py-1.5 text-left font-normal text-slate">Snitt tapte centibønder</th><td>{analysis.whiteAcpl}</td><td>{analysis.blackAcpl}</td></tr>
+          <tr>
+            <th scope="row" className="py-1.5 text-left font-normal text-slate">Spilte som (anslag)</th>
+            <td>{estimateLabel(estimates.white)}</td><td>{estimateLabel(estimates.black)}</td>
+          </tr>
           {(['BRILLIANT', 'INACCURACY', 'MISTAKE', 'BLUNDER'] as const).map((c) => (
             <tr key={c}><th scope="row" className="py-1.5 text-left font-normal text-slate">{CLASSIFICATION_LABEL[c]}</th><td>{count(0, c)}</td><td>{count(1, c)}</td></tr>
           ))}
@@ -520,6 +635,10 @@ function AnalysisSummaryView({ game, analysis, onSelect }: { game: Game; analysi
           </ul>
         </div>
       )}
+      <p className="text-xs text-slate">
+        Nøyaktigheten regnes ut som på Lichess: én bukk trekker mye ned. Anslaget over er grovt. Det bygger på dette ene partiet
+        og veies mot ratingen før partiet, mer jo lengre partiet er. Det krever minst ti trekk.
+      </p>
       <p className="text-xs text-slate">Analysert med Stockfish til dybde {analysis.depth}. <Link to="/games/import" className="underline">Importer flere partier</Link></p>
     </div>
   );

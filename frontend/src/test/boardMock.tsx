@@ -16,7 +16,7 @@ export function Chessboard({ options }: { options: Options }) {
     return () => { handlers.delete(id); };
   }, [id, options.onPieceDrop]);
   return <div data-testid={`chessboard-${id}`} data-fen={options.position} data-orientation={options.boardOrientation}
-    data-arrows={(options.arrows ?? []).length} data-draggable={options.onPieceDrop ? 'yes' : 'no'} />;
+    data-arrows={JSON.stringify((options.arrows ?? []).map((a) => { const x = a as { startSquare: string; endSquare: string }; return x.startSquare + x.endSquare; }))} data-draggable={options.onPieceDrop ? 'yes' : 'no'} />;
 }
 
 /** Drops a piece on a test board; returns what the page's handler answered. */

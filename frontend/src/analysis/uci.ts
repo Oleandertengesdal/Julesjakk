@@ -5,6 +5,8 @@ export type Score = { cp: number } | { mate: number };
 
 export interface SearchInfo {
   depth: number;
+  /** Which line of a multi-pv search this is; 1 is the best. */
+  multipv: number;
   score: Score;
   pv: string[];
 }
@@ -12,13 +14,14 @@ export interface SearchInfo {
 const UCI_MOVE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
 
 /**
- * Reads an {@code info} line. Returns null for lines without a final score: strings, currmove updates,
- * bound scores (which are provisional for their depth) and secondary multi-pv lines.
+ * Reads an {@code info} line. Returns null for lines without a final score: strings, currmove updates
+ * and bound scores (which are provisional for their depth).
  */
 export function parseInfo(line: string): SearchInfo | null {
   const tokens = line.trim().split(/\s+/);
   if (tokens[0] !== 'info') return null;
   let depth: number | null = null;
+  let multipv = 1;
   let score: Score | null = null;
   let pv: string[] = [];
   for (let i = 1; i < tokens.length; i++) {
@@ -27,7 +30,7 @@ export function parseInfo(line: string): SearchInfo | null {
         depth = toInt(tokens[++i]);
         break;
       case 'multipv':
-        if (toInt(tokens[++i]) !== 1) return null;
+        multipv = toInt(tokens[++i]) ?? 1;
         break;
       case 'score': {
         const kind = tokens[++i];
@@ -45,7 +48,7 @@ export function parseInfo(line: string): SearchInfo | null {
         break;
     }
   }
-  return depth !== null && score !== null ? { depth, score, pv } : null;
+  return depth !== null && score !== null ? { depth, multipv, score, pv } : null;
 }
 
 /** @returns the move, null for "(none)" (no legal moves), or undefined if the line is not a bestmove line */
