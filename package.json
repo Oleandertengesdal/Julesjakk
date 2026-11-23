@@ -1,0 +1,12 @@
+{
+  "private": true,
+  "scripts": {
+    "build": "npm --prefix frontend run build && cd backend && ./gradlew bootJar",
+    "start": "sh -c 'set -a; [ -f .env ] && . ./.env; [ -f .env.local ] && . ./.env.local; set +a; exec java -jar backend/build/libs/sjakkportal.jar'",
+    "smoke": "node scripts/smoke-test.mjs"
+  },
+  "dependencies": {
+    "@neon/config": "^1.14.6",
+    "@neon/env": "^2.1.9"
+  }
+}

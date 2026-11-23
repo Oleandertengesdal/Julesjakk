@@ -194,6 +194,7 @@ function Players() {
         <div><Button type="submit" variant="primary" disabled={!username || !displayName}>Legg til spiller</Button></div>
         {created && <p role="status" className="text-sm text-moss">{created}</p>}
       </form>
+      <Rename users={users.data ?? []} onRenamed={() => void users.reload()} />
       <section className="flex flex-col gap-4 lg:col-span-2">
         <h2 className="text-xl font-extrabold text-spruce">Tilgang</h2>
         <p className="text-slate">En deaktivert konto logges ut overalt med en gang. Partiene og ratingen blir stående.</p>
@@ -246,5 +247,58 @@ function Connection() {
       )}
       <div><Button onClick={diagnostics.reload}>Hent på nytt</Button></div>
     </section>
+  );
+}
+
+/** Any player's shown name and username. The admin's own is on "Min profil" too. */
+function Rename({ users, onRenamed }: { users: User[]; onRenamed: () => void }) {
+  const { user: me, reload } = useAuth();
+  const [target, setTarget] = useState<number | ''>('');
+  const [displayName, setDisplayName] = useState('');
+  const [username, setUsername] = useState('');
+  const [error, setError] = useState<ApiError | null>(null);
+  const [done, setDone] = useState<string | null>(null);
+
+  function pick(id: number | '') {
+    setTarget(id);
+    setDone(null);
+    setError(null);
+    const chosen = users.find((u) => u.id === id);
+    setDisplayName(chosen?.displayName ?? '');
+    setUsername(chosen?.username ?? '');
+  }
+
+  async function save(event: FormEvent) {
+    event.preventDefault();
+    const chosen = users.find((u) => u.id === target);
+    if (!chosen) return;
+    setError(null);
+    setDone(null);
+    try {
+      const body: { displayName?: string; username?: string } = {};
+      if (displayName.trim() !== chosen.displayName) body.displayName = displayName.trim();
+      if (username.trim().toLowerCase() !== chosen.username) body.username = username.trim();
+      const renamed = await api.put<User>(`/api/admin/users/${chosen.id}/profile`, body);
+      setDone(`Lagret: ${renamed.displayName} (${renamed.username}).`);
+      onRenamed();
+      if (chosen.id === me?.id) await reload();
+    } catch (e) {
+      setError(e as ApiError);
+    }
+  }
+
+  return (
+    <form onSubmit={save} className="flex flex-col gap-4 lg:col-span-2" noValidate aria-labelledby="endre-navn">
+      <h2 id="endre-navn" className="text-xl font-extrabold text-spruce">Endre navn</h2>
+      <p className="text-slate">Navnet som vises kan alle endre selv. Brukernavnet (det man logger inn med) kan bare en administrator endre.</p>
+      <div className="grid gap-4 md:grid-cols-3">
+        <PlayerPicker label="Hvem" users={users} value={target} onChange={pick} />
+        <TextField label="Nytt navn som vises" value={displayName} onChange={(e) => setDisplayName(e.target.value)} disabled={target === ''} />
+        <TextField label="Nytt brukernavn" value={username} onChange={(e) => setUsername(e.target.value)} disabled={target === ''} />
+      </div>
+      <ErrorNotice error={error} />
+      {done && <p role="status" className="font-bold text-moss">{done}</p>}
+      <div><Button type="submit" variant="primary" disabled={target === ''}>Lagre navn</Button></div>
+    </form>
   );
 }

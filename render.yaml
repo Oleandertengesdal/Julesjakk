@@ -16,13 +16,12 @@ services:
       ignoredPaths:
         - backend/src/test/**
     envVars:
-      # Neon: the JDBC form of the *direct* (not -pooler) connection, e.g.
-      # jdbc:postgresql://ep-xxx.eu-central-1.aws.neon.tech/sjakkportal?sslmode=require
+      # Neon's two connection strings, pasted as `neon deploy` writes them to .env.local:
+      # DATABASE_URL is the pooled one (host ends in -pooler): the app's queries.
+      # DATABASE_URL_UNPOOLED is the direct one: Flyway's migrations. See docs/DEPLOYMENT.md.
       - key: DATABASE_URL
         sync: false
-      - key: DATABASE_USERNAME
-        sync: false
-      - key: DATABASE_PASSWORD
+      - key: DATABASE_URL_UNPOOLED
         sync: false
       # Signs access tokens. Generated once by Render (Base64, 256 bits) and kept across deploys.
       - key: SJAKKPORTAL_JWT_SECRET

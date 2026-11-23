@@ -26,3 +26,4 @@ frontend/*.tsbuildinfo
 # Test-runner caches
 node_modules/
 frontend/.vitest/
+.neon

@@ -18,6 +18,7 @@ import { Button, Delta, ErrorNotice, LiveDot, Loading, PlayerLink, SelectField, 
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { capturedPieces, START_FEN, uciLineToSan, type SanMove } from '../lib/chess';
+import { openingPath, openingTitle, variationName } from '../lib/openings';
 import { CATEGORY_LABEL, CLASSIFICATION_LABEL, formatDateTime, resultMark, STATUS_LABEL, TERMINATION_LABEL } from '../lib/format';
 import { useTopic } from '../lib/live';
 import { useApi } from '../lib/useApi';
@@ -49,7 +50,7 @@ export default function MatchPage() {
     <div className="flex flex-col gap-8">
       <MatchHeader game={game} />
       {game.status === 'SCHEDULED' && <Scheduled game={game} canAct={canAct} onChange={setGame} />}
-      {game.status === 'LIVE' && <Live game={game} canAct={canAct} onChange={setGame} onConflict={reload} />}
+      {game.status === 'LIVE' && <Live game={game} canAct={canAct} engineAllowed={!isPlayer} onChange={setGame} onConflict={reload} />}
       {game.status === 'PENDING' && <Pending game={game} userId={user.id} isAdmin={isAdmin} canAct={canAct} onChange={setGame} />}
       {(game.status === 'FINISHED' || game.status === 'PENDING' || game.status === 'REJECTED' || game.status === 'ABORTED' || game.status === 'ANNULLED') && game.plyCount > 0 && (
         <Recap game={game} canSave={canAct} />
@@ -74,22 +75,30 @@ function MatchHeader({ game }: { game: Game }) {
         {stage && <span className="font-semibold text-walnut">{stage}</span>}
         <span>{formatDateTime(game.playedAt)}</span>
       </div>
-      <h1 className="mt-2 grid grid-cols-[1fr_auto_1fr] items-baseline gap-4 text-2xl font-extrabold text-spruce sm:text-4xl">
-        <span className="text-right">
-          <PlayerLink player={game.white} />
+      <h1 className="mt-2 grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-end gap-3 sm:gap-4 text-2xl [hyphens:manual] font-extrabold text-spruce sm:text-4xl">
+        <span className="flex flex-col items-end">
+          <PlayerLink player={game.white} badge className="flex-col items-end gap-1 text-right sm:flex-row-reverse sm:items-center sm:gap-2" />
           <span className="block text-base font-semibold text-slate tabular">
             {game.whiteRatingBefore ?? ''} <Delta value={game.whiteRatingDelta} />
           </span>
         </span>
         <span className="tabular text-walnut">{game.result ? resultMark(game.result) : <span className="text-lg font-semibold sm:text-2xl">mot</span>}</span>
-        <span>
-          <PlayerLink player={game.black} />
+        <span className="flex flex-col items-start">
+          <PlayerLink player={game.black} badge className="flex-col items-start gap-1 sm:flex-row sm:items-center sm:gap-2" />
           <span className="block text-base font-semibold text-slate tabular">
             {game.blackRatingBefore ?? ''} <Delta value={game.blackRatingDelta} />
           </span>
         </span>
       </h1>
       {game.termination && game.result && <p className="mt-1 text-center text-slate">Avgjort ved {TERMINATION_LABEL[game.termination]}</p>}
+      {game.opening && (
+        <p className="mt-1 text-center">
+          <Link to={openingPath(game.opening.family)} className="font-bold text-felt underline underline-offset-4">
+            {openingTitle(game.opening.family)}{game.opening.name.includes(':') ? `: ${variationName(game.opening.name)}` : ''}
+          </Link>
+          <span className="text-slate"> ({game.opening.eco})</span>
+        </p>
+      )}
       {game.comment && <p className="mx-auto mt-3 max-w-prose text-center italic text-slate">«{game.comment}»</p>}
       {game.rejectionReason && <p className="mt-3 text-center text-berry">Avvist: {game.rejectionReason}</p>}
       <CorrectionNote game={game} />
@@ -168,11 +177,15 @@ function Scheduled({ game, canAct, onChange }: { game: Game; canAct: boolean; on
 // While the game is played
 // ---------------------------------------------------------------------------------------------
 
-function Live({ game, canAct, onChange, onConflict }: { game: Game; canAct: boolean; onChange: (g: Game) => void; onConflict: () => void }) {
+/**
+ * A game being played. Stockfish is for the people watching: the two players never see it while the
+ * game is on, not even an admin who is playing, so nobody can get help mid-game.
+ */
+function Live({ game, canAct, engineAllowed, onChange, onConflict }: { game: Game; canAct: boolean; engineAllowed: boolean; onChange: (g: Game) => void; onConflict: () => void }) {
   const fen = game.currentFen ?? START_FEN;
   const [orientation, setOrientation] = useState<'white' | 'black'>('white');
   const [tab, setTab] = useState<'moves' | 'engine'>('moves');
-  const engineOn = tab === 'engine';
+  const engineOn = engineAllowed && tab === 'engine';
   const [promotion, setPromotion] = useState<{ from: string; to: string } | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
   const [finishResult, setFinishResult] = useState<GameResult | ''>('');
@@ -263,7 +276,9 @@ function Live({ game, canAct, onChange, onConflict }: { game: Game; canAct: bool
       </div>
       <div className="flex flex-col gap-6">
         <div className="flex flex-col gap-4">
-          <Tabs label="Visning" value={tab} onChange={setTab} options={[{ value: 'moves', label: 'Trekk' }, { value: 'engine', label: 'Motor' }]} />
+          {engineAllowed
+            ? <Tabs label="Visning" value={tab} onChange={setTab} options={[{ value: 'moves', label: 'Trekk' }, { value: 'engine', label: 'Motor' }]} />
+            : <p className="text-sm text-slate">Motoren er skjult for spillerne mens partiet pågår. Analysen kommer når partiet er ferdig.</p>}
           {engineOn ? <EnginePanel fen={fen} update={lines} /> : <MoveList game={game} />}
         </div>
         <ErrorNotice error={error} />

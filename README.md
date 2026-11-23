@@ -34,19 +34,31 @@ The interface is in Norwegian (bokmål); code and documentation are in English.
   - Every mistake gets a short explanation and a green arrow for the better move.
   - Drag pieces on a finished game's board to try your own variations, with Stockfish's verdict at once.
   - The *Motor* tab on live and finished games shows Stockfish's top three lines as the game goes on.
+    The two players don't see it during their own live game; spectators and admins do.
   - It is saved, so each game only needs analysing once.
 - **TV mode** (`/tv`): a full-screen board for the living room that follows the live game over WebSocket,
   with both clocks when a phone is used as the chess clock. Press F for full screen and E for the evaluation bar.
 - **Tournaments**:
   - Formats: round-robin (single or double), Swiss, single and double elimination, and arena.
   - Draws in knockout games are settled by a per-tournament rule: replay, a blitz playoff with armageddon, or straight armageddon.
+- **Leaderboard** (*Toppliste*): a podium and the full table per time category, with each player's
+  win-draw-loss record, form and rating change over 30 days, plus family records such as the longest
+  winning streak, the month's biggest climber and the most accurate player.
+- **Openings** (*Åpninger*): every game with moves is named after its opening, using Lichess's open
+  opening list (ECO codes and names). Each opening has a page with its starting position, the variations
+  the family has played, who plays it and how it goes for White and Black ([how](docs/ARCHITECTURE.md#openings)).
 - **Statistics**:
-  - Leaderboards per time category, rating history and head-to-head records.
+  - Rating history and head-to-head records.
+  - A short summary in plain words on each profile, results against each family member, and
+    favourite openings as White and as Black.
   - A matchup forecast from the Elo model, current streaks, and badges.
 - **Import**: games between family members from Lichess or Chess.com links, for analysis (unrated).
 - **Accounts**:
   - Invite codes (no open sign-up) and short-lived refresh-token sessions with reuse detection.
   - Admin password resets, and "managed" players without a login (for the youngest).
+  - Everyone can change the name others see; an admin can also change usernames.
+- **Made for the whole family**: large text (18 px base), large touch targets, a bottom bar with the
+  most-used pages on phones, and a colour badge for each player so names are easy to spot.
 
 ## Screenshots
 
@@ -64,6 +76,8 @@ The screenshots show a seeded family with three months of games. The interface t
 | **Knockout.** The bracket fills in as results are confirmed. A drawn match here goes to a blitz playoff | **Admin.** Every unconfirmed result in one place, plus invites, passwords and players without a login |
 | ![The phone as a chess clock: two halves, the top one turned for the opponent](docs/images/chess-clock.png) | ![A corrected result with the admin's reason, and the panel for correcting or annulling](docs/images/result-correction.png) |
 | **Chess clock.** The phone at the board runs the clock; each press shows on the game page and the TV at once | **Correcting a result.** The admin gives a reason, everyone sees it, and the ratings are recomputed from the first game |
+| ![Leaderboard: a podium for the top three, the full table with form and 30-day change, and family records](docs/images/leaderboard.png) | ![Openings the family plays, each with its starting position, first moves and how it goes for White and Black](docs/images/openings.png) |
+| **Leaderboard.** A podium, the table with form and the rating change over 30 days, and family records | **Openings.** Every opening the family has played, with its first moves and results; each opens a page of its own |
 
 **TV mode** (`/tv`) for the living room: the live game full-screen with an evaluation bar, and the
 tournament standings along the bottom.
@@ -141,11 +155,17 @@ npm run dev                              # http://localhost:5173 (proxies /api a
 Log in as `admin`. You will be asked to choose a new password first. Then go to **Admin → Invitasjoner**
 to create an invite code for the family.
 
+Against Neon instead (after `neon deploy` has written `.env.local`, see [DEPLOYMENT.md](docs/DEPLOYMENT.md#1-database-neon)):
+
+```bash
+npm run build && npm start               # backend on :8080 with the Neon variables; npm run smoke checks it
+```
+
 ### Tests
 
 ```bash
-cd backend && ./gradlew test             # 1143 tests against the PostgreSQL from docker compose
-cd frontend && npm test                  # 264 tests, including the engine driver against real Stockfish
+cd backend && ./gradlew test             # 1202 tests against the PostgreSQL from docker compose
+cd frontend && npm test                  # 286 tests, including the engine driver against real Stockfish
 cd frontend && npm run coverage          # the same, with coverage; fails below 93 % of lines
 cd frontend && npm run build             # type-check and production build
 ```
@@ -161,9 +181,10 @@ Backend settings are environment variables; the defaults suit local development 
 
 | Variable | Default | Purpose |
 |----------|---------|---------|
-| `DATABASE_URL` | `jdbc:postgresql://localhost:5432/sjakkportal` | JDBC URL. For Neon: `jdbc:postgresql://<host>/<db>?sslmode=require` |
-| `DATABASE_USERNAME` | `sjakkportal` | Database user |
-| `DATABASE_PASSWORD` | `sjakkportal` | Database password |
+| `DATABASE_URL` | `jdbc:postgresql://localhost:5432/sjakkportal` | The app's database. Neon's pooled URL as it is (`postgresql://user:password@ep-…-pooler…/neondb?sslmode=require&channel_binding=require`), or a JDBC URL |
+| `DATABASE_URL_UNPOOLED` | derived from `DATABASE_URL` | Neon's direct URL, used for Flyway's migrations ([why](docs/DEPLOYMENT.md#1-database-neon)) |
+| `DATABASE_USERNAME` | `sjakkportal`, or the user in `DATABASE_URL` | Database user; overrides the one in the URL |
+| `DATABASE_PASSWORD` | `sjakkportal`, or the password in `DATABASE_URL` | Database password; overrides the one in the URL |
 | `DATABASE_POOL_SIZE` | `5` | Maximum database connections |
 | `PORT` | `8080` | HTTP port (Render sets this to 10000) |
 | `SJAKKPORTAL_JWT_SECRET` | random per start | Base64 key (≥ 256 bits) that signs access tokens. **Set it in production**: `openssl rand -base64 48` |

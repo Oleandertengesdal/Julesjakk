@@ -66,13 +66,17 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 | Method | Path | Role | Notes |
 |--------|------|------|-------|
 | GET | `/api/users/me` | Player | The logged-in user, including `mustChangePassword` |
+| PUT | `/api/users/me/profile` | Player | `displayName` (1–64 characters; markup removed). Changes the name others see. A username can only be changed by an admin |
 | PUT | `/api/users/me/accounts` | Player | `lichessUsername`, `chessComUsername` (2–50 characters or empty). Used to match imported games |
 | GET | `/api/users` | Player | Everyone, with ratings |
 | GET | `/api/users/{id}` | Player | One profile |
 | GET | `/api/users/{id}/stats?category=` | Player | Record, accuracy, streaks, nemesis, favourite opponent, badges |
 | GET | `/api/users/{id}/rating-history?category=` | Player | Rating after each rated game |
 | GET | `/api/users/{id}/games?limit=&before=` | Player | Newest first; `limit` 1–100 (default 20); `before` is a game id for paging |
-| GET | `/api/leaderboard?category=` | Player | Ranking for one category |
+| GET | `/api/leaderboard?category=` | Player | Ranking for one category, with each player's wins, draws and losses, last five results (`form`) and rating change over 30 days (`change30d`) |
+| GET | `/api/leaderboard/records` | Player | The family's records, top three each: `mostGames`, `mostWins`, `longestWinStreak`, `bestAccuracy` (at least three analysed games), `tournamentWins`, `climbers` (rating gained in 30 days) |
+| GET | `/api/openings?category=` | Player | Opening families played in finished games (optionally one category): games, results, main line and its position (`line`, `fen`), top variations; plus `finishedGames` and `gamesWithMoves` ([how openings are named](ARCHITECTURE.md#openings)) |
+| GET | `/api/openings/family?name=&category=` | Player | One family (e.g. `Sicilian Defense`): every variation played, each player's record with it as White and as Black, and the 20 latest games. Unknown family: `CHESS-OPENING-001` |
 | GET | `/api/matchups?a=&b=&category=` | Player | Head-to-head record and the Elo forecast `{aWin, draw, bWin}` |
 
 ### Games
@@ -122,6 +126,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 | DELETE | `/api/admin/invites/{id}` | Revokes a code |
 | POST | `/api/admin/users/{id}/disable` | Shuts the account out at once: login refused (`CHESS-AUTH-006`, shown only after a correct password), access tokens and sessions ended. Not for your own account (`CHESS-USER-002`). Games and ratings stay |
 | POST | `/api/admin/users/{id}/enable` | Lets a disabled account log in again |
+| PUT | `/api/admin/users/{id}/profile` | `displayName` and/or `username` (3–32 characters: a–z, digits, `.`, `-`, `_`; stored in lower case; must be free, `CHESS-AUTH-009`). Works on the admin's own account too. Sessions stay valid, the new username is used from the next login. Audit-logged as `USER_RENAMED` |
 | POST | `/api/admin/users/{id}/password-reset` | `mode`: `TEMPORARY_PASSWORD` (returns a one-off password; user must change it) or `RESET_LINK` (returns a single-use token valid for 24 hours; the admin page turns it into a `/reset-password?token=…` link) |
 | POST | `/api/admin/players` | `username`, `displayName`. A managed player without login, for children |
 | GET | `/api/admin/games/pending` | Every unconfirmed game |
@@ -272,6 +277,7 @@ All server-side codes, generated from
 | Code | HTTP | Meaning | Message shown (bokmål) | Cause and fix |
 |------|------|---------|------------------------|---------------|
 | `CHESS-USER-001` | 404 | User not found | Brukeren finnes ikke. | Wrong id. |
+| `CHESS-OPENING-001` | 404 | Opening not found | Fant ikke den åpningen. | The family name is not in the openings list. |
 | `CHESS-USER-002` | 409 | This account cannot be disabled | Du kan ikke deaktivere din egen konto. | An admin tried to disable their own account. Another admin must do it, so the site always has an admin who can log in. |
 | `CHESS-IMPORT-001` | 422 | Unsupported import link | Lenken gjenkjennes ikke som et parti fra Chess.com eller Lichess. | Only Lichess game links (`lichess.org/<8 or 12 characters>`) and Chess.com game links (`chess.com/game/live/<number>`, `/game/daily/…`, `/live/game/…`) are recognised. |
 | `CHESS-IMPORT-002` | 502 | Could not fetch the game from the external site | Partiet kunne ikke hentes fra den eksterne tjenesten. Prøv igjen senere, eller lim inn PGN. | The external site did not answer, rate-limited us, or changed its format (Chess.com's endpoint is unofficial). Paste the PGN instead. |

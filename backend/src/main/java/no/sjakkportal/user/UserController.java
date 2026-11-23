@@ -2,6 +2,7 @@ package no.sjakkportal.user;
 
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
 import java.util.List;
 import no.sjakkportal.security.CurrentUser;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
@@ -35,6 +36,15 @@ public class UserController {
     @PutMapping("/me/accounts")
     UserView linkAccounts(@Valid @RequestBody AccountsRequest body, @AuthenticationPrincipal CurrentUser currentUser) {
         return userService.linkAccounts(currentUser.id(), body.lichessUsername(), body.chessComUsername());
+    }
+
+    /** The name others see. Usernames are changed by an admin (AdminController). */
+    record ProfileRequest(@Size(max = 1000) String displayName) {
+    }
+
+    @PutMapping("/me/profile")
+    UserView updateProfile(@Valid @RequestBody ProfileRequest body, @AuthenticationPrincipal CurrentUser currentUser) {
+        return userService.updateProfile(currentUser.id(), currentUser.id(), null, body.displayName());
     }
 
     /** Admins also see disabled accounts, so they can enable them again. */

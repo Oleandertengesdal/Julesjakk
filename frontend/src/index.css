@@ -1,27 +1,36 @@
 @import "tailwindcss";
 
 /*
- * Sjakkportal tokens. Spruce for structure, snow for pages, birch and walnut for the board,
- * lingonberry only for "live" and the main action, moss only for rating gains.
+ * "Hytta": a chess evening in the cabin. Green felt for structure, walnut and birch for the board,
+ * brass for rules and honours, scoresheet paper for pages. Lingonberry only for "live" and losses,
+ * moss only for gains. The older names (spruce, snow, …) are kept so every page follows the palette.
  */
 @theme {
-  --color-spruce: #17332b;
-  --color-spruce-2: #22473c;
-  --color-spruce-3: #2f5a4d;
-  --color-snow: #f6f7f4;
-  --color-birch: #e6d5b0;
-  --color-walnut: #6e4b32;
-  --color-berry: #b3243a;
-  --color-berry-dark: #8f1b2e;
-  --color-moss: #2e7a57;
-  --color-ink: #1c2522;
-  --color-slate: #56635d;
-  --color-mist: #dde3df;
-  --font-sans: "Schibsted Grotesk", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --color-felt: #1f4d3a;
+  --color-felt-deep: #163a2c;
+  --color-spruce: #1f4d3a;          /* felt: headings, primary actions, selected states */
+  --color-spruce-2: #286049;
+  --color-spruce-3: #163a2c;        /* deep felt: the header */
+  --color-snow: #f6f1e6;            /* paper */
+  --color-card: #fcf9f2;            /* a sheet on the paper */
+  --color-birch: #e9d9b4;
+  --color-walnut: #5b3a24;
+  --color-brass: #b8893b;
+  --color-brass-dark: #8c6420;
+  --color-berry: #a8323e;
+  --color-berry-dark: #84262f;
+  --color-moss: #2f6b45;
+  --color-ink: #2a2118;
+  --color-slate: #6b5e50;
+  --color-mist: #e2d7c2;            /* rules and borders on paper */
+  --font-sans: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-display: "Zilla Slab", Georgia, serif;
 }
 
 @layer base {
   html {
+    /* 18 px text, and everything sized in rem grows with it: easier for older eyes, roomier for thumbs. */
+    font-size: 112.5%;
     font-family: var(--font-sans);
     background: var(--color-snow);
     color: var(--color-ink);
@@ -31,15 +40,18 @@
   body {
     min-height: 100dvh;
     font-size: 1rem;
-    line-height: 1.5;
+    line-height: 1.55;
   }
   h1, h2, h3 {
-    line-height: 1.15;
-    letter-spacing: -0.01em;
+    hyphens: auto;
+    overflow-wrap: anywhere;
+    font-family: var(--font-display);
+    font-weight: 700;
+    line-height: 1.12;
     text-wrap: balance;
   }
   :focus-visible {
-    outline: 3px solid var(--color-berry);
+    outline: 3px solid var(--color-brass);
     outline-offset: 2px;
     border-radius: 3px;
   }
@@ -54,6 +66,22 @@
 @layer utilities {
   .tabular {
     font-variant-numeric: tabular-nums;
+  }
+  /* Slab numerals for ratings, scores and big counts. */
+  .font-display {
+    font-family: var(--font-display);
+    font-variant-numeric: tabular-nums lining-nums;
+  }
+  /* Green baize: two faint cross-hatches over the felt colour, the table the board stands on. */
+  .felt {
+    background-color: var(--color-felt);
+    background-image:
+      repeating-linear-gradient(45deg, rgb(255 255 255 / 0.025) 0 2px, transparent 2px 5px),
+      repeating-linear-gradient(-45deg, rgb(0 0 0 / 0.05) 0 2px, transparent 2px 6px);
+  }
+  /* A scoresheet: faint ruled lines every row. */
+  .ruled > * + * {
+    border-top: 1px solid var(--color-mist);
   }
 }
 

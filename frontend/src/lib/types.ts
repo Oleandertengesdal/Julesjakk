@@ -56,7 +56,11 @@ export interface Game {
   moves: Move[];
   correction?: { reason: string; by: PlayerRef; at: string };
   clock?: ServerClock;
+  opening?: Opening;
 }
+
+/** A named opening from Lichess's list; {@code family} is the part before the colon. */
+export interface Opening { eco: string; name: string; family: string }
 
 export interface GameListItem {
   id: number;
@@ -74,6 +78,7 @@ export interface GameListItem {
   whiteRatingDelta?: number;
   blackRatingDelta?: number;
   tournamentPairingId?: number;
+  opening?: Opening;
 }
 
 export interface MoveResponse {
@@ -132,10 +137,39 @@ export interface PlayerStats {
   nemesis: { user: PlayerRef; games: number; score: number } | null;
   favouriteOpponent: { user: PlayerRef; games: number; score: number } | null;
   badges: Badge[];
+  opponents: { user: PlayerRef; games: number; wins: number; draws: number; losses: number }[];
+  bestWin?: { opponent: PlayerRef; opponentRating: number; gameId: number; playedAt: string };
+  openingsAsWhite: OpeningRecord[];
+  openingsAsBlack: OpeningRecord[];
 }
 
+export interface OpeningRecord { family: string; games: number; wins: number; draws: number; losses: number }
+
 export interface RatingPoint { gameId: number | null; at: string; rating: number }
-export interface LeaderboardRow { rank: number; user: PlayerRef; rating: number; peak: number; ratedGames: number }
+export interface LeaderboardRow {
+  rank: number; user: PlayerRef; rating: number; peak: number; ratedGames: number;
+  wins: number; draws: number; losses: number; form: string[]; change30d: number;
+}
+
+export interface RecordEntry { user: PlayerRef; value: number }
+export interface FamilyRecords {
+  mostGames: RecordEntry[]; mostWins: RecordEntry[]; longestWinStreak: RecordEntry[];
+  bestAccuracy: RecordEntry[]; tournamentWins: RecordEntry[]; climbers: RecordEntry[];
+}
+
+export interface OpeningVariation { eco: string; name: string; games: number; whiteWins: number; draws: number; blackWins: number }
+export interface OpeningFamilySummary {
+  family: string; eco: string; line: string | null; fen: string | null;
+  games: number; whiteWins: number; draws: number; blackWins: number; lastPlayed: string; variations: OpeningVariation[];
+}
+export interface OpeningsOverview { finishedGames: number; gamesWithMoves: number; families: OpeningFamilySummary[] }
+export interface OpeningFamilyDetail {
+  family: string; eco: string; line: string; fen: string;
+  games: number; whiteWins: number; draws: number; blackWins: number;
+  variations: OpeningVariation[];
+  players: { user: PlayerRef; asWhite: { games: number; wins: number; draws: number; losses: number }; asBlack: { games: number; wins: number; draws: number; losses: number } }[];
+  recentGames: GameListItem[];
+}
 
 export type TournamentFormat = 'ROUND_ROBIN' | 'DOUBLE_ROUND_ROBIN' | 'SWISS' | 'SINGLE_ELIMINATION' | 'DOUBLE_ELIMINATION' | 'ARENA';
 export type TournamentStatus = 'DRAFT' | 'ACTIVE' | 'FINISHED' | 'CANCELLED';

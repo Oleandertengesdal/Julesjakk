@@ -1,5 +1,6 @@
 import { Chess } from 'chess.js';
 import type {
+  FamilyRecords, OpeningFamilyDetail, OpeningsOverview,
   Game, GameListItem, Move, SavedAnalysis, LeaderboardRow, Matchup, PlayerRef, PlayerStats, Standing, Tournament, TournamentSummary, TvState, User,
 } from '../lib/types';
 
@@ -37,8 +38,8 @@ export function makeListItem(extra: Partial<GameListItem> = {}): GameListItem {
 }
 
 export const leaderboard: LeaderboardRow[] = [
-  { rank: 1, user: kari, rating: 1320, peak: 1340, ratedGames: 12 },
-  { rank: 2, user: ola, rating: 1250, peak: 1260, ratedGames: 10 },
+  { rank: 1, user: kari, rating: 1320, peak: 1340, ratedGames: 12, wins: 7, draws: 2, losses: 3, form: ['W', 'W', 'D'], change30d: 24 },
+  { rank: 2, user: ola, rating: 1250, peak: 1260, ratedGames: 10, wins: 4, draws: 2, losses: 4, form: ['L', 'D'], change30d: -11 },
 ];
 
 export function makeTv(extra: Partial<TvState> = {}): TvState {
@@ -82,7 +83,44 @@ export function makeStats(extra: Partial<PlayerStats> = {}): PlayerStats {
       CLASSICAL: { rating: 1200, peak: 1200, ratedGames: 0 } },
     averageAccuracy: 84.2, analysedGames: 4, blundersPerGame: 0.5,
     nemesis: { user: ola, games: 5, score: 1.5 }, favouriteOpponent: { user: per, games: 4, score: 3.5 },
-    badges: [{ code: 'FIRST_WIN', title: 'Første seier', description: 'Vant et ratet parti.' }], ...extra,
+    badges: [{ code: 'FIRST_WIN', title: 'Første seier', description: 'Vant et ratet parti.' }],
+    opponents: [{ user: ola, games: 8, wins: 5, draws: 1, losses: 2 }, { user: per, games: 4, wins: 2, draws: 1, losses: 1 }],
+    bestWin: { opponent: ola, opponentRating: 1290, gameId: 17, playedAt: '2026-11-12T18:00:00Z' },
+    openingsAsWhite: [{ family: 'Italian Game', games: 4, wins: 3, draws: 0, losses: 1 }, { family: 'Grob Opening', games: 1, wins: 0, draws: 0, losses: 1 }],
+    openingsAsBlack: [{ family: 'Sicilian Defense', games: 3, wins: 1, draws: 1, losses: 1 }], ...extra,
+  };
+}
+
+export function makeRecords(extra: Partial<FamilyRecords> = {}): FamilyRecords {
+  return {
+    mostGames: [{ user: kari, value: 31 }, { user: ola, value: 27 }], mostWins: [{ user: kari, value: 18 }],
+    longestWinStreak: [{ user: ola, value: 6 }], bestAccuracy: [{ user: per, value: 81.4 }], tournamentWins: [],
+    climbers: [{ user: kari, value: 42 }], ...extra,
+  };
+}
+
+export function makeOpeningsOverview(extra: Partial<OpeningsOverview> = {}): OpeningsOverview {
+  return {
+    finishedGames: 10, gamesWithMoves: 6,
+    families: [
+      { family: 'Sicilian Defense', eco: 'B20', line: '1. e4 c5', fen: 'rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
+        games: 4, whiteWins: 1, draws: 1, blackWins: 2, lastPlayed: '2026-11-20T18:00:00Z',
+        variations: [{ eco: 'B90', name: 'Sicilian Defense: Najdorf Variation', games: 3, whiteWins: 1, draws: 1, blackWins: 1 }] },
+      { family: 'Grob Opening', eco: 'A00', line: '1. g4', fen: 'rnbqkbnr/pppppppp/8/8/6P1/8/PPPPPP1P/RNBQKBNR b KQkq - 0 1',
+        games: 2, whiteWins: 0, draws: 0, blackWins: 2, lastPlayed: '2026-11-19T18:00:00Z', variations: [] },
+    ], ...extra,
+  };
+}
+
+export function makeOpeningFamily(extra: Partial<OpeningFamilyDetail> = {}): OpeningFamilyDetail {
+  return {
+    family: 'Sicilian Defense', eco: 'B20', line: '1. e4 c5', fen: 'rnbqkbnr/pp1ppppp/8/2p5/4P3/8/PPPP1PPP/RNBQKBNR w KQkq - 0 2',
+    games: 4, whiteWins: 1, draws: 1, blackWins: 2,
+    variations: [{ eco: 'B90', name: 'Sicilian Defense: Najdorf Variation', games: 3, whiteWins: 1, draws: 1, blackWins: 1 },
+      { eco: 'B20', name: 'Sicilian Defense', games: 1, whiteWins: 0, draws: 0, blackWins: 1 }],
+    players: [{ user: kari, asWhite: { games: 2, wins: 1, draws: 1, losses: 0 }, asBlack: { games: 1, wins: 1, draws: 0, losses: 0 } }],
+    recentGames: [makeListItem({ opening: { eco: 'B90', name: 'Sicilian Defense: Najdorf Variation', family: 'Sicilian Defense' } })],
+    ...extra,
   };
 }
 

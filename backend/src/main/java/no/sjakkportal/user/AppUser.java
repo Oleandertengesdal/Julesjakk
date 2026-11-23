@@ -20,7 +20,8 @@ public class AppUser {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
-    @Column(nullable = false, updatable = false)
+    /** The login name. Only an admin can change it (UserService.updateProfile). */
+    @Column(nullable = false)
     private String username;
 
     @Column(name = "display_name", nullable = false)
@@ -91,6 +92,17 @@ public class AppUser {
         this.mustChangePassword = mustChange;
         this.managed = false;
         this.tokenVersion++;
+        this.updatedAt = Instant.now();
+    }
+
+    /** Renames the account. The caller checks the username's format and that it is free. */
+    public void rename(String newUsername, String newDisplayName) {
+        if (newUsername != null) {
+            this.username = newUsername;
+        }
+        if (newDisplayName != null) {
+            this.displayName = newDisplayName;
+        }
         this.updatedAt = Instant.now();
     }
 

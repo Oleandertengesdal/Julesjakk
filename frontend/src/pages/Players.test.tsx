@@ -51,6 +51,23 @@ describe('PlayerPage', () => {
     expect(await screen.findByRole('heading', { name: 'Du mot Ola' })).toBeInTheDocument();
   });
 
+  it('sums the player up in plain words, with the record against everyone and favourite openings', async () => {
+    mockApi({ get: get() });
+    renderPage(<PlayerPage />, { url: '/players/3', route: '/players/:id' });
+    const summary = await screen.findByRole('region', { name: 'Kort fortalt' });
+    expect(summary).toHaveTextContent('Ola har spilt 12 partier og vunnet 7 av dem (58 %).');
+    expect(summary).toHaveTextContent('Beste seier var mot Ola, som da hadde 1290 i rating.');
+    expect(summary).toHaveTextContent('Akkurat nå: 3 seire på rad.');
+    expect(summary).toHaveTextContent('Favoritten med hvit er Italiensk parti.');
+    expect(within(summary).getByRole('link', { name: 'Se den beste seieren' })).toHaveAttribute('href', '/matches/17');
+    const family = screen.getByRole('region', { name: 'Mot familien' });
+    expect(within(family).getByLabelText('5 seire, 1 remis og 2 tap mot Ola')).toBeInTheDocument();
+    const openings = screen.getByRole('region', { name: 'Favorittåpninger' });
+    expect(within(openings).getByRole('link', { name: /Italiensk parti/ })).toHaveAttribute('href', '/apninger/Italian%20Game');
+    expect(within(openings).getByRole('link', { name: /Grob/ })).toBeInTheDocument();
+    expect(within(openings).getByRole('link', { name: /Siciliansk/ })).toBeInTheDocument();
+  });
+
   it('lets me compare myself with someone on my own page', async () => {
     const api = mockApi({ get: get([['/api/users/2/stats', makeStats()]]) });
     const { user } = renderPage(<PlayerPage />, { url: '/players/2', route: '/players/:id' });

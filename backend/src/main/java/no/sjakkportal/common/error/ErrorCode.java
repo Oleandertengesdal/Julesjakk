@@ -119,6 +119,8 @@ public enum ErrorCode {
     // --- Users, imports, rate limiting --------------------------------------------------
     USER_CANNOT_DISABLE("CHESS-USER-002", HttpStatus.CONFLICT, "This account cannot be disabled",
             "Du kan ikke deaktivere din egen konto."),
+    OPENING_NOT_FOUND("CHESS-OPENING-001", HttpStatus.NOT_FOUND, "Opening not found",
+            "Fant ikke den åpningen."),
     USER_NOT_FOUND("CHESS-USER-001", HttpStatus.NOT_FOUND, "User not found",
             "Brukeren finnes ikke."),
     IMPORT_UNSUPPORTED_SOURCE("CHESS-IMPORT-001", HttpStatus.UNPROCESSABLE_ENTITY, "Unsupported import link",

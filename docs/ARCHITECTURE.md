@@ -52,14 +52,15 @@ The design follows three rules.
 |---------|----------------|
 | `auth`, `security` | Login, registration, refresh-token rotation, password policy, JWT, request guards, security headers |
 | `invite`, `admin` | Invite codes, admin operations, bootstrap admin, request diagnostics |
-| `user` | Profiles, linked Lichess/Chess.com usernames |
+| `user` | Profiles, name and username changes, linked Lichess/Chess.com usernames |
 | `game` | Game lifecycle, live move entry, confirmations, analysis storage |
 | `chess` | Wrapper around the chess library: PGN/FEN parsing, legality, SAN/UCI |
 | `rating` | Elo maths and per-category ratings |
 | `tournament` (+ `engine`) | Tournament lifecycle and the pure pairing/bracket/standings engines |
 | `live` | WebSocket config, TV selection, broadcasting |
 | `importer` | Lichess/Chess.com link parsing and fetching |
-| `stats` | Leaderboards, player statistics, badges, matchup forecasts |
+| `stats` | Leaderboards, family records, player statistics, badges, matchup forecasts |
+| `opening` | The opening book, naming each game's opening, opening statistics |
 | `common` | Error catalog, problem responses, trace ids, sanitising, audit log |
 
 ### Frontend structure
@@ -68,7 +69,7 @@ The design follows three rules.
 |--------|----------|
 | `src/lib` | API client (token refresh, error mapping, cold-start waiting), auth context, STOMP client, formatting |
 | `src/analysis` | UCI protocol, engine driver, evaluation maths, analysis hooks |
-| `src/components` | Board, evaluation bar, game lists, layout, error screens, wake banner |
+| `src/components` | Board and felt table, evaluation bar, game lists, result bars, layout, error screens, wake banner |
 | `src/pages` | One file per route; heavier pages are loaded on demand |
 
 ## Data model
@@ -229,7 +230,10 @@ flowchart LR
 - **The engine tab** (*Motor*) on live and finished games shows the evaluation, the depth reached and
   the top three lines in normal notation, with an arrow for each first move. It runs on the viewer's
   device and only while the tab is open. On a live game the lines are for watching: they cannot be
-  played on the real board.
+  played on the real board. For fair play the two players do not get the tab while their game is live,
+  not even an admin who is playing; everyone else, admins included, does. Once the game is over, the
+  players get the full analysis like everyone else. This is a courtesy in the interface, not a
+  security boundary: Stockfish runs in the browser, and a player could always open it elsewhere.
 - **TV mode** keeps its single-line evaluation bar (E).
 
 ![A finished game with its analysis](images/game-analysis.png)
@@ -383,6 +387,55 @@ An admin can correct the result of a FINISHED game, or annul it
   agree with the board (`CHESS-PGN-004`).
 - **Visible to everyone.** The game page shows who corrected or annulled the game, when, and why.
   The audit log records `GAME_CORRECTED` or `GAME_ANNULLED` with the old and new result and the reason.
+
+## Openings
+
+Every game with moves is named after its opening, so the family can see which openings they play and
+how they go.
+
+**The book.** `backend/src/main/resources/openings/openings.tsv` is the
+[Lichess chess-openings](https://github.com/lichess-org/chess-openings) list (CC0): about 3,860 named
+lines, each with an ECO code (A00–E99), a name such as `Sicilian Defense: Najdorf Variation` and its
+moves. `OpeningBook` loads it at start-up and plays every line out to a position key: the board, the
+side to move and castling rights, without the en passant square, so transpositions land on the same
+entry.
+
+**Naming a game.** `OpeningClassifier` walks the game's positions (up to move 30) and keeps the deepest
+one that is in the book. That gives the most specific name, also when the players left the book early
+and came back to a known position. The family is the part of the name before the colon
+(`Sicilian Defense`); each family's own page uses the entry named exactly like the family, with the
+shortest line, as its starting position.
+
+**When it runs.** The classifier listens for `GameChangedEvent` and runs in the same transaction as the
+change, so a finished, imported or live game is named as soon as its moves change. `opening_checked_ply`
+records how many plies were looked at, so a game is not classified twice for the same moves.
+`OpeningBackfill` names older games at start-up, one transaction per game. Games from a custom starting
+position are skipped, since the book only covers the normal start.
+
+**Statistics.** `OpeningService` groups finished games by family for the *Åpninger* page and each
+opening's own page: games, results for White and Black, the variations played and who plays it. Player
+profiles show each player's most played openings as White and as Black. The frontend translates the
+common family names to Norwegian (`lib/openings.ts`) and keeps the English name underneath, which is
+what players will meet on Lichess and in books.
+
+## Design
+
+The look is meant to feel like a family chess club in a cabin ("Hytta"), not a generic web app: green
+felt, walnut and brass on warm paper. Boards sit on a felt table, and game lists look like lines on a
+scoresheet. The tokens live in `frontend/src/index.css` (`@theme`), and shared pieces in
+`components/ui.tsx`.
+
+It has to work for grandparents and children alike:
+
+- The base text is 18 px (`html { font-size: 112.5% }`), set in Atkinson Hyperlegible Next, a typeface
+  made for low-vision readers. Headings use Zilla Slab.
+- Buttons and form fields are at least 48 px high, and the focus ring is a clear brass outline.
+- Each player has a colour badge with their initial (`lib/players.ts`; every colour has at least 4.5:1
+  contrast with white), so names are quick to find in lists.
+- On phones a bottom bar holds the most-used pages (Hjem, Nytt parti, Toppliste, Åpninger) and a *Meny*
+  button for the rest. Tablets get a second header row, and screens from 1280 px a single row.
+- Text is written in plain Norwegian, and numbers are explained in words where it helps (the
+  *Kort fortalt* summary on profiles).
 
 ## Tournaments
 

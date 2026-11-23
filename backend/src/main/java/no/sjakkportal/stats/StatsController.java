@@ -50,6 +50,11 @@ public class StatsController {
         return stats.leaderboard(category);
     }
 
+    @GetMapping("/api/leaderboard/records")
+    StatsViews.FamilyRecords records() {
+        return stats.records();
+    }
+
     @GetMapping("/api/matchups")
     StatsViews.Matchup matchup(@RequestParam long a, @RequestParam long b, @RequestParam TimeCategory category) {
         return stats.matchup(a, b, category);

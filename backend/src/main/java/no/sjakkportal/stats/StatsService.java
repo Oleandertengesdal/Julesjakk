@@ -12,9 +12,15 @@ import java.util.Set;
 import no.sjakkportal.common.error.ChessException;
 import no.sjakkportal.common.error.ErrorCode;
 import no.sjakkportal.game.GameService;
+import no.sjakkportal.opening.OpeningBook;
 import no.sjakkportal.rating.EloCalculator;
 import no.sjakkportal.rating.TimeCategory;
 import no.sjakkportal.stats.StatsViews.Badge;
+import no.sjakkportal.stats.StatsViews.BestWin;
+import no.sjakkportal.stats.StatsViews.FamilyRecords;
+import no.sjakkportal.stats.StatsViews.OpeningRecord;
+import no.sjakkportal.stats.StatsViews.OpponentRecord;
+import no.sjakkportal.stats.StatsViews.RecordEntry;
 import no.sjakkportal.stats.StatsViews.CategoryRating;
 import no.sjakkportal.stats.StatsViews.HeadToHead;
 import no.sjakkportal.stats.StatsViews.LeaderboardRow;
@@ -43,8 +49,13 @@ public class StatsService {
 
     /** One finished game from the player's point of view. */
     private record PlayerGame(long gameId, String category, boolean white, long opponent, double score, boolean rated,
-                              Integer myRatingBefore, Integer opponentRatingBefore, Timestamp playedAt) {
+                              Integer myRatingBefore, Integer opponentRatingBefore, Timestamp playedAt, String openingName) {
     }
+
+    /** How many opening families to list per colour on a player's page. */
+    private static final int OPENINGS_PER_COLOUR = 5;
+    private static final int RECORD_ENTRIES = 3;
+    private static final int MIN_ANALYSED_FOR_ACCURACY_RECORD = 3;
 
     private final JdbcClient jdbc;
     private final GameService gameService;
@@ -120,7 +131,102 @@ public class StatsService {
         return new PlayerStats(user, category == null ? "ALL" : category.name(), games.size(), total[0], total[1], total[2],
                 record(white), record(black), current, longest, form, ratings(userId),
                 analysed == 0 ? null : Math.round(accuracySum / analysed * 10) / 10.0, analysed,
-                analysed == 0 ? 0 : Math.round((double) blunders / analysed * 100) / 100.0, nemesis, favourite, badges(userId, all));
+                analysed == 0 ? 0 : Math.round((double) blunders / analysed * 100) / 100.0, nemesis, favourite, badges(userId, all),
+                opponents(games), bestWin(games), openings(games, true), openings(games, false));
+    }
+
+    private List<OpponentRecord> opponents(List<PlayerGame> games) {
+        Map<Long, int[]> byOpponent = new LinkedHashMap<>();
+        for (PlayerGame game : games) {
+            byOpponent.computeIfAbsent(game.opponent(), k -> new int[3])[outcome(game.score())]++;
+        }
+        List<OpponentRecord> records = new ArrayList<>();
+        byOpponent.forEach((id, r) -> records.add(new OpponentRecord(user(id), r[0] + r[1] + r[2], r[0], r[1], r[2])));
+        records.sort(Comparator.comparingInt(OpponentRecord::games).reversed().thenComparing(r -> r.user().displayName()));
+        return records;
+    }
+
+    private BestWin bestWin(List<PlayerGame> games) {
+        return games.stream().filter(g -> g.score() == 1.0 && g.rated() && g.opponentRatingBefore() != null)
+                .max(Comparator.comparingInt(PlayerGame::opponentRatingBefore).thenComparing(PlayerGame::playedAt))
+                .map(g -> new BestWin(user(g.opponent()), g.opponentRatingBefore(), g.gameId(), g.playedAt().toInstant()))
+                .orElse(null);
+    }
+
+    private static List<OpeningRecord> openings(List<PlayerGame> games, boolean asWhite) {
+        Map<String, int[]> byFamily = new LinkedHashMap<>();
+        for (PlayerGame game : games) {
+            if (game.white() == asWhite && game.openingName() != null) {
+                byFamily.computeIfAbsent(OpeningBook.familyOf(game.openingName()), k -> new int[3])[outcome(game.score())]++;
+            }
+        }
+        List<OpeningRecord> records = new ArrayList<>();
+        byFamily.forEach((family, r) -> records.add(new OpeningRecord(family, r[0] + r[1] + r[2], r[0], r[1], r[2])));
+        records.sort(Comparator.comparingInt(OpeningRecord::games).reversed().thenComparing(OpeningRecord::family));
+        return records.stream().limit(OPENINGS_PER_COLOUR).toList();
+    }
+
+    /** The family's records for the Toppliste page. Disabled accounts are left out. */
+    public FamilyRecords records() {
+        Map<Long, UserRef> users = new LinkedHashMap<>();
+        jdbc.sql("SELECT id, username, display_name FROM app_user WHERE enabled")
+                .query((rs, n) -> users.put(rs.getLong(1), new UserRef(rs.getLong(1), rs.getString(2), rs.getString(3)))).list();
+        Map<Long, Integer> games = new HashMap<>();
+        Map<Long, Integer> wins = new HashMap<>();
+        Map<Long, Integer> run = new HashMap<>();
+        Map<Long, Integer> longest = new HashMap<>();
+        jdbc.sql("SELECT white_id, black_id, result FROM game WHERE status = 'FINISHED' ORDER BY played_at, id")
+                .query((rs, n) -> {
+                    long white = rs.getLong(1);
+                    long black = rs.getLong(2);
+                    String result = rs.getString(3);
+                    for (long player : new long[] {white, black}) {
+                        games.merge(player, 1, Integer::sum);
+                        boolean won = result.equals(player == white ? "WHITE_WIN" : "BLACK_WIN");
+                        if (won) {
+                            wins.merge(player, 1, Integer::sum);
+                        }
+                        int streak = won ? run.getOrDefault(player, 0) + 1 : 0;
+                        run.put(player, streak);
+                        longest.merge(player, streak, Math::max);
+                    }
+                    return null;
+                }).list();
+        Map<Long, Number> accuracy = new HashMap<>();
+        jdbc.sql("""
+                        SELECT p.user_id, round(avg(p.accuracy)::numeric, 1) AS accuracy FROM (
+                            SELECT g.white_id AS user_id, a.white_accuracy AS accuracy FROM game_analysis a JOIN game g ON g.id = a.game_id
+                            WHERE g.status = 'FINISHED'
+                            UNION ALL
+                            SELECT g.black_id, a.black_accuracy FROM game_analysis a JOIN game g ON g.id = a.game_id
+                            WHERE g.status = 'FINISHED') p
+                        GROUP BY p.user_id HAVING count(*) >= ?""")
+                .param(MIN_ANALYSED_FOR_ACCURACY_RECORD)
+                .query((rs, n) -> accuracy.put(rs.getLong(1), rs.getBigDecimal(2).doubleValue())).list();
+        Map<Long, Number> climbs = new HashMap<>();
+        jdbc.sql("""
+                        SELECT user_id, sum(rating_after - rating_before) AS gained FROM rating_history
+                        WHERE created_at >= now() - interval '30 days' GROUP BY user_id HAVING sum(rating_after - rating_before) > 0""")
+                .query((rs, n) -> climbs.put(rs.getLong(1), rs.getInt(2))).list();
+        Map<Long, Number> titles = new HashMap<>();
+        for (long id : jdbc.sql("SELECT id FROM tournament WHERE status = 'FINISHED'").query(Long.class).list()) {
+            var champion = tournamentService.detail(id).champion();
+            if (champion != null) {
+                titles.merge(champion.id(), 1, (a, b) -> a.intValue() + b.intValue());
+            }
+        }
+        return new FamilyRecords(top(users, games), top(users, wins), top(users, longest), top(users, accuracy), top(users, titles),
+                top(users, climbs));
+    }
+
+    private static List<RecordEntry> top(Map<Long, UserRef> users, Map<Long, ? extends Number> values) {
+        return values.entrySet().stream()
+                .filter(e -> users.containsKey(e.getKey()) && e.getValue().doubleValue() > 0)
+                .sorted(Comparator.<Map.Entry<Long, ? extends Number>>comparingDouble(e -> -e.getValue().doubleValue())
+                        .thenComparing(e -> users.get(e.getKey()).displayName()))
+                .limit(RECORD_ENTRIES)
+                .map(e -> new RecordEntry(users.get(e.getKey()), e.getValue()))
+                .toList();
     }
 
     public List<RatingPoint> ratingHistory(long userId, TimeCategory category) {
@@ -148,14 +254,25 @@ public class StatsService {
         jdbc.sql("""
                         SELECT u.id, u.username, u.display_name, r.rating, r.rated_games,
                             GREATEST(r.rating, COALESCE((SELECT max(h.rating_after) FROM rating_history h
-                                WHERE h.user_id = u.id AND h.category = r.category), r.rating)) AS peak
+                                WHERE h.user_id = u.id AND h.category = r.category), r.rating)) AS peak,
+                            COALESCE((SELECT sum(h.rating_after - h.rating_before) FROM rating_history h
+                                WHERE h.user_id = u.id AND h.category = r.category AND h.created_at >= now() - interval '30 days'), 0) AS change30d
                         FROM player_rating r JOIN app_user u ON u.id = r.user_id
                         WHERE r.category = ? AND r.rated_games > 0 AND u.enabled ORDER BY r.rating DESC, u.username""")
                 .param(category.name())
                 .query((rs, row) -> {
                     int rank = rows.isEmpty() || rows.get(rows.size() - 1).rating() != rs.getInt("rating") ? row + 1 : rows.get(rows.size() - 1).rank();
-                    rows.add(new LeaderboardRow(rank, new UserRef(rs.getLong("id"), rs.getString("username"), rs.getString("display_name")),
-                            rs.getInt("rating"), rs.getInt("peak"), rs.getInt("rated_games")));
+                    long id = rs.getLong("id");
+                    List<PlayerGame> played = games(id).stream().filter(g -> g.category().equals(category.name())).toList();
+                    int[] wdl = new int[3];
+                    played.forEach(g -> wdl[outcome(g.score())]++);
+                    List<String> form = new ArrayList<>();
+                    for (int i = played.size() - 1; i >= 0 && form.size() < 5; i--) {
+                        form.add(new String[] {"W", "D", "L"}[outcome(played.get(i).score())]);
+                    }
+                    rows.add(new LeaderboardRow(rank, new UserRef(id, rs.getString("username"), rs.getString("display_name")),
+                            rs.getInt("rating"), rs.getInt("peak"), rs.getInt("rated_games"), wdl[0], wdl[1], wdl[2],
+                            form, rs.getInt("change30d")));
                     return null;
                 }).list();
         return rows;
@@ -264,7 +381,8 @@ public class StatsService {
     /** Finished games in the order they were played. */
     private List<PlayerGame> games(long userId) {
         return jdbc.sql("""
-                        SELECT id, category, white_id, black_id, result, rated, white_rating_before, black_rating_before, played_at
+                        SELECT id, category, white_id, black_id, result, rated, white_rating_before, black_rating_before, played_at,
+                               opening_name
                         FROM game WHERE status = 'FINISHED' AND (white_id = :u OR black_id = :u) ORDER BY played_at, id""")
                 .param("u", userId)
                 .query((rs, row) -> {
@@ -275,7 +393,8 @@ public class StatsService {
                     Integer blackBefore = (Integer) rs.getObject("black_rating_before");
                     return new PlayerGame(rs.getLong("id"), rs.getString("category"), white,
                             white ? rs.getLong("black_id") : rs.getLong("white_id"), score, rs.getBoolean("rated"),
-                            white ? whiteBefore : blackBefore, white ? blackBefore : whiteBefore, rs.getTimestamp("played_at"));
+                            white ? whiteBefore : blackBefore, white ? blackBefore : whiteBefore, rs.getTimestamp("played_at"),
+                            rs.getString("opening_name"));
                 }).list();
     }
 

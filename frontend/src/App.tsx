@@ -18,6 +18,9 @@ const TournamentsPage = lazy(() => import('./pages/TournamentsPage'));
 const TournamentPage = lazy(() => import('./pages/TournamentPage'));
 const PlayersPage = lazy(() => import('./pages/PlayersPage'));
 const PlayerPage = lazy(() => import('./pages/PlayerPage'));
+const LeaderboardPage = lazy(() => import('./pages/LeaderboardPage'));
+const OpeningsPage = lazy(() => import('./pages/OpeningsPage'));
+const OpeningPage = lazy(() => import('./pages/OpeningsPage').then((m) => ({ default: m.OpeningPage })));
 const AdminPage = lazy(() => import('./pages/AdminPage'));
 const SettingsPage = lazy(() => import('./pages/SettingsPage'));
 const ClockPage = lazy(() => import('./pages/ClockPage'));
@@ -56,6 +59,9 @@ const router = createBrowserRouter([
           { path: '/tournaments', element: <Lazy><TournamentsPage /></Lazy> },
           { path: '/tournaments/:id', element: <Lazy><TournamentPage /></Lazy> },
           { path: '/players', element: <Lazy><PlayersPage /></Lazy> },
+          { path: '/toppliste', element: <Lazy><LeaderboardPage /></Lazy> },
+          { path: '/apninger', element: <Lazy><OpeningsPage /></Lazy> },
+          { path: '/apninger/:family', element: <Lazy><OpeningPage /></Lazy> },
           { path: '/players/:id', element: <Lazy><PlayerPage /></Lazy> },
           { path: '/settings', element: <Lazy><SettingsPage /></Lazy> },
           { path: '/admin', element: <RequireAdmin><Lazy><AdminPage /></Lazy></RequireAdmin> },

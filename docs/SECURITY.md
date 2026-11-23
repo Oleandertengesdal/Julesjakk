@@ -207,6 +207,7 @@ Admin actions are written to `audit_log` with the actor, target and request trac
 - games registered, reported, finished or confirmed by an admin;
 - results corrected (`GAME_CORRECTED`) and games annulled (`GAME_ANNULLED`), with the old and new
   result and the admin's reason;
+- usernames changed, and names changed by an admin (`USER_RENAMED`, old → new);
 - tournaments created, started, finished and cancelled.
 
 Logins and players' own actions are not audited; the games, ratings and tokens tables already record who did what.

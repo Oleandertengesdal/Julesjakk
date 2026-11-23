@@ -10,7 +10,14 @@ public record GameView(long id, String status, String result, String termination
                        boolean rated, String stage, Long tournamentPairingId, boolean featured, String source, Player white, Player black, Player registeredBy, Player confirmedBy,
                        String rejectionReason, int plyCount, String currentFen, String comment, Instant playedAt,
                        Integer whiteRatingBefore, Integer whiteRatingDelta, Integer blackRatingBefore, Integer blackRatingDelta,
-                       String pgn, List<Move> moves, Correction correction, Clock clock) {
+                       String pgn, List<Move> moves, Correction correction, Clock clock, Opening opening) {
+
+    /** The named opening (Lichess's list); {@code family} is the part before the colon, e.g. "Sicilian Defense". */
+    public record Opening(String eco, String name, String family) {
+        public static Opening of(String eco, String name) {
+            return eco == null ? null : new Opening(eco, name, no.sjakkportal.opening.OpeningBook.familyOf(name));
+        }
+    }
 
     /**
      * The chess clock as last reported by the phone at the board. A viewer shows

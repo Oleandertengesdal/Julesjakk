@@ -173,6 +173,12 @@ describe('a finished game', () => {
     expect(previews()).toBe(2);
   });
 
+  it('names the opening and links to it', async () => {
+    await open(finished({ opening: { eco: 'C50', name: 'Italian Game: Giuoco Piano', family: 'Italian Game' } }));
+    expect(screen.getByRole('link', { name: 'Italiensk parti: Giuoco Piano' })).toHaveAttribute('href', '/apninger/Italian%20Game');
+    expect(screen.getByText('(C50)')).toBeInTheDocument();
+  });
+
   it('keeps the correction tools from players', async () => {
     await open(finished());
     expect(screen.queryByRole('heading', { name: 'Rett resultat' })).toBeNull();
@@ -236,6 +242,7 @@ describe('a live game', () => {
 
   it('refuses illegal moves and moves of the wrong colour on the board itself', async () => {
     const { api } = await open(live(), { post: [['/api/games/17/moves', {}]] });
+    await screen.findByTestId('chessboard-live-17');
     act(() => { expect(drop('live-17', 'e2', 'e5')).toBe(false); });
     act(() => { expect(drop('live-17', 'e7', 'e5')).toBe(false); });
     act(() => { expect(drop('live-17', 'e3', 'e4')).toBe(false); });
@@ -310,6 +317,37 @@ describe('a live game', () => {
     await user.click(screen.getByRole('button', { name: 'Vis på TV' }));
     expect(api.post).toHaveBeenCalledWith('/api/admin/games/17/feature', { featured: true });
     expect(await screen.findByRole('button', { name: 'Fjern fra TV' })).toBeInTheDocument();
+  });
+
+  it('hides Stockfish from both players while they play, so nobody gets help mid-game', async () => {
+    const started = live({ moves: playMoves('e4'), plyCount: 1, currentFen: playMoves('e4')[0].fen });
+    for (const player of [kariUser, olaUser]) {
+      const { unmount } = await open(started, { user: player });
+      await screen.findByTestId('chessboard-live-17');
+      expect(screen.queryByRole('tab', { name: 'Motor' })).toBeNull();
+      expect(screen.queryByRole('meter', { name: 'Stilling' })).toBeNull();
+      expect(screen.getByText(/Motoren er skjult for spillerne/)).toBeInTheDocument();
+      // They still see the moves.
+      expect(screen.getByRole('list', { name: 'Trekk' })).toBeInTheDocument();
+      unmount();
+    }
+  });
+
+  it('hides Stockfish from an admin who is one of the players', async () => {
+    await open(live(), { user: makeUser(kari, { role: 'ADMIN' }) });
+    await screen.findByTestId('chessboard-live-17');
+    expect(screen.queryByRole('tab', { name: 'Motor' })).toBeNull();
+  });
+
+  it('shows Stockfish to family members who are watching', async () => {
+    const { user } = await open(live(), { user: makeUser(per) });
+    await user.click(screen.getByRole('tab', { name: 'Motor' }));
+    expect(await screen.findByRole('list', { name: 'Beste fortsettelser' })).toBeInTheDocument();
+  });
+
+  it('gives the players Stockfish back once the game is over', async () => {
+    await open(finished());
+    expect(screen.getByRole('tab', { name: 'Motor' })).toBeInTheDocument();
   });
 
   it('is read-only for outsiders', async () => {

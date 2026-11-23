@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { ProblemScreen } from '../components/ErrorScreens';
 import { PlayerPicker } from '../components/PlayerPicker';
-import { Button, ErrorNotice, Loading, PlayerLink, SelectField } from '../components/ui';
+import { Button, ErrorNotice, Loading, PlayerBadge, PlayerLink, SelectField } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { CATEGORY_LABEL, decimal, DRAW_RESOLUTION_LABEL, formatDateTime, FORMAT_LABEL, TOURNAMENT_STATUS_LABEL } from '../lib/format';
@@ -43,7 +43,12 @@ export default function TournamentPage() {
           {', '}{FORMAT_LABEL[t.format]}, {CATEGORY_LABEL[t.category].toLowerCase()}{t.timeControl ? ` ${t.timeControl}` : ''}{t.rated ? '' : ', uratet'}
         </p>
         <h1 className="mt-1 text-4xl font-extrabold text-spruce">{t.name}</h1>
-        {t.champion && <p className="mt-3 text-2xl font-extrabold text-walnut">♔ {t.champion.displayName} vant</p>}
+        {t.champion && (
+          <p className="felt mt-4 inline-flex items-center gap-3 rounded-xl border-b-4 border-brass px-5 py-3 font-display text-2xl font-bold text-snow">
+            <PlayerBadge player={t.champion} size="md" />
+            <span><span aria-hidden="true" className="text-brass">♔ </span>{t.champion.displayName} vant</span>
+          </p>
+        )}
         <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-1 text-sm">
           {t.totalRounds && <div><dt className="inline text-slate">Runde </dt><dd className="inline font-semibold tabular">{Math.min(t.currentRound, t.totalRounds)} av {t.totalRounds}</dd></div>}
           {t.drawResolution && <div><dt className="inline text-slate">Remis i utslag: </dt><dd className="inline font-semibold">{DRAW_RESOLUTION_LABEL[t.drawResolution]}</dd></div>}
@@ -64,7 +69,7 @@ export default function TournamentPage() {
       {t.status === 'DRAFT' ? (
         <SignUp tournament={t} isAdmin={isAdmin} onChange={setData} />
       ) : (
-        <div className="grid gap-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+        <div className="grid grid-cols-[minmax(0,1fr)] gap-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
           <Standings tournament={t} knockout={knockout} />
           <div className="flex flex-col gap-10">
             {t.format === 'ARENA' && t.status === 'ACTIVE' && <ArenaGame tournament={t} />}
@@ -124,7 +129,7 @@ function Standings({ tournament, knockout }: { tournament: Tournament; knockout:
     <section aria-labelledby="tabell">
       <h2 id="tabell" className="mb-3 text-xl font-extrabold text-spruce">Tabell</h2>
       <div className="overflow-x-auto">
-        <table className="w-full text-sm">
+        <table className="w-full">
           <thead>
             <tr className="border-b-2 border-spruce text-left">
               <th className="py-2 pr-2 font-semibold">#</th>
@@ -143,7 +148,7 @@ function Standings({ tournament, knockout }: { tournament: Tournament; knockout:
             {tournament.standings.map((row: Standing) => (
               <tr key={row.user.id} className={row.eliminated ? 'text-slate' : ''}>
                 <td className="tabular py-2 pr-2 font-extrabold text-walnut">{row.rank}</td>
-                <td className="py-2 pr-2"><PlayerLink player={row.user} />{row.eliminated && <span className="ml-2 text-xs">ute</span>}</td>
+                <td className="py-2 pr-2"><PlayerLink player={row.user} badge />{row.eliminated && <span className="ml-2 text-xs">ute</span>}</td>
                 <td className="tabular py-2 pr-2 text-right text-base font-extrabold">{score(row.score)}</td>
                 <td className="tabular py-2 pr-2 text-right">{row.wins}-{row.draws}-{row.losses}</td>
                 {!knockout && !arena && <>
@@ -170,7 +175,7 @@ function PairingRow({ pairing }: { pairing: Pairing }) {
   const label = pairingLabel(pairing);
   return (
     <li>
-      <Link to={game ? `/matches/${game.id}` : '#'} className="grid grid-cols-[1fr_auto_1fr] items-center gap-3 py-2 hover:bg-white">
+      <Link to={game ? `/matches/${game.id}` : '#'} className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 py-2 hover:bg-white">
         <span className={`truncate text-right ${pairing.advancing?.id === pairing.white?.id ? 'font-extrabold' : ''}`}>{pairing.white?.displayName}</span>
         <span className={`min-w-20 text-center text-sm font-semibold ${game?.status === 'LIVE' ? 'text-berry' : game?.status === 'SCHEDULED' ? 'text-slate' : ''}`}>{label}</span>
         <span className={`truncate ${pairing.advancing?.id === pairing.black?.id ? 'font-extrabold' : ''}`}>{pairing.black?.displayName}</span>

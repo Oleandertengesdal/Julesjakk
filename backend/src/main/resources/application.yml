@@ -40,6 +40,10 @@ management:
       show-details: never
 
 sjakkportal:
+  database:
+    # Neon's direct (non-pooled) URL. Flyway migrates through it; queries use DATABASE_URL (the pooled one).
+    # Empty: derived from DATABASE_URL by dropping -pooler. See DatabaseUrls and docs/DEPLOYMENT.md.
+    unpooled-url: ${DATABASE_URL_UNPOOLED:}
   jwt:
     secret: ${SJAKKPORTAL_JWT_SECRET:}
     access-ttl: 15m

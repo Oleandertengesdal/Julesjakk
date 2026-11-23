@@ -29,24 +29,47 @@ three services (signing in with GitHub works for all of them).
 
 ## 1. Database (Neon)
 
-1. Create a project named `sjakkportal`, PostgreSQL **16**, region **AWS Europe Central 1
-   (Frankfurt)**, next to the backend.
-2. In **Connection details**, turn **off** "Connection pooling". You want the *direct* host
-   (`ep-….eu-central-1.aws.neon.tech`, without `-pooler`). Flyway's migrations need a real session;
-   the backend keeps its own small pool (5 connections).
-3. Note the host, database name (`neondb` unless you changed it), user and password. Neon shows a URL like:
+The repository is set up for Neon's CLI: [`neon.ts`](../neon.ts) declares the project's services
+(Postgres only) and the branch policy, and `.neon` (git-ignored) names the organisation, project and branch.
+
+1. From the repository root, with the [Neon CLI](https://neon.com/docs/reference/neon-cli):
+
+   ```bash
+   neon init -y --org-id <org> --project-id <project> --branch production --services postgres
+   neon deploy        # provisions what neon.ts declares and writes the connection strings to .env.local
+   ```
+
+   Or create the project in the Neon console (PostgreSQL **16**, region **AWS Europe Central 1
+   (Frankfurt)**, next to the backend) and copy both connection strings from **Connect**.
+2. You get two URLs, and the backend takes them **as Neon writes them**, no JDBC conversion needed:
 
    ```
-   postgresql://neondb_owner:AbC123@ep-cool-rain-123456.eu-central-1.aws.neon.tech/neondb?sslmode=require
+   DATABASE_URL="postgresql://neondb_owner:…@ep-…-pooler.c-10.eu-central-1.aws.neon.tech/neondb?channel_binding=require&sslmode=require"
+   DATABASE_URL_UNPOOLED="postgresql://neondb_owner:…@ep-….c-10.eu-central-1.aws.neon.tech/neondb?channel_binding=require&sslmode=require"
    ```
 
-   The backend needs it in **JDBC form**, with the user and password as separate variables:
+   - `DATABASE_URL` is the **pooled** endpoint (host ending in `-pooler`, PgBouncer in transaction mode).
+     The app's queries go through it. The JDBC driver's protocol-level prepared statements work through
+     Neon's pooler, and the app uses no session-level features (no `SET`, `LISTEN`, advisory locks or temp tables).
+   - `DATABASE_URL_UNPOOLED` is the **direct** endpoint. Flyway's migrations use it, as Neon recommends,
+     because migration tools rely on session-level features the pooler does not keep. If you leave it out,
+     the backend derives it from `DATABASE_URL` by dropping `-pooler` from the host.
+   - The backend converts both to JDBC itself (`DatabaseUrls`): it keeps `sslmode` and `channel_binding`,
+     takes the user and password from the URL, and logs only the host and database.
+     The older form (`jdbc:postgresql://…` plus `DATABASE_USERNAME` and `DATABASE_PASSWORD`) still works.
+3. Check it from your machine before deploying (Java 21 needed):
 
+   ```bash
+   npm run build      # frontend build and backend jar
+   npm start          # the backend, with the variables from .env.local
+   npm run smoke      # in a second terminal: the app answers and its database health is UP
    ```
-   DATABASE_URL=jdbc:postgresql://ep-cool-rain-123456.eu-central-1.aws.neon.tech/neondb?sslmode=require
-   DATABASE_USERNAME=neondb_owner
-   DATABASE_PASSWORD=AbC123
-   ```
+
+   The startup log says which connection each part uses:
+   `Database from DATABASE_URL: queries via jdbc:postgresql://ep-…-pooler…/neondb, migrations via jdbc:postgresql://ep-…/neondb`.
+   `npm run smoke -- --write` also creates two test players, registers games and corrects a result
+   (it needs `SMOKE_ADMIN_USERNAME` / `SMOKE_ADMIN_PASSWORD`). Run that one on a throwaway branch
+   (`neon checkout smoke-test`, which `neon.ts` expires after 7 days), not on production.
 
 You do not create any tables: Flyway creates the schema on the backend's first start.
 
@@ -58,7 +81,7 @@ You do not create any tables: Flyway creates the schema on the backend's first s
 
    | Variable | Value |
    |----------|-------|
-   | `DATABASE_URL`, `DATABASE_USERNAME`, `DATABASE_PASSWORD` | From step 1 |
+   | `DATABASE_URL`, `DATABASE_URL_UNPOOLED` | The two Neon URLs from step 1, pasted as they are (without the quotes) |
    | `SJAKKPORTAL_ALLOWED_ORIGINS` | The frontend address you will get in step 3, e.g. `https://sjakkportal.vercel.app`. Exact, no trailing slash. You can correct it later |
    | `SJAKKPORTAL_ADMIN_USERNAME` | e.g. `admin` |
    | `SJAKKPORTAL_ADMIN_PASSWORD` | A temporary password (you must change it at first login) |

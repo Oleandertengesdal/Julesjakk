@@ -81,7 +81,7 @@ describe('TournamentPage', () => {
   it('follows live updates', async () => {
     await openTournament(makeTournament());
     act(() => emit('/topic/tournaments/5', { type: 'tournament', tournament: makeTournament({ status: 'FINISHED', champion: kari }) }));
-    expect(screen.getByText('♔ Kari vant')).toBeInTheDocument();
+    expect(screen.getByText('Kari vant', { exact: false })).toBeInTheDocument();
   });
 
   it('lets players sign up and withdraw while it is open', async () => {

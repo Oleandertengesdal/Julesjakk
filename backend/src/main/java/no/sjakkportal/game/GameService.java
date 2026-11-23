@@ -52,7 +52,8 @@ public class GameService {
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     public record GameListItem(long id, String status, String result, String termination, String category, String timeControl,
                                boolean rated, String source, GameView.Player white, GameView.Player black, int plyCount,
-                               Instant playedAt, Integer whiteRatingDelta, Integer blackRatingDelta, Long tournamentPairingId) {
+                               Instant playedAt, Integer whiteRatingDelta, Integer blackRatingDelta, Long tournamentPairingId,
+                               GameView.Opening opening) {
     }
 
     public record LiveCommand(long whiteId, long blackId, Boolean rated, TimeCategory category, String timeControl) {
@@ -168,7 +169,7 @@ public class GameService {
 
     private static final String LIST_COLUMNS = """
             g.id, g.status, g.result, g.termination, g.category, g.time_control, g.rated, g.source, g.ply_count, g.played_at,
-            g.white_rating_delta, g.black_rating_delta, g.tournament_pairing_id,
+            g.white_rating_delta, g.black_rating_delta, g.tournament_pairing_id, g.opening_eco, g.opening_name,
             w.id AS w_id, w.username AS w_username, w.display_name AS w_name,
             b.id AS b_id, b.username AS b_username, b.display_name AS b_name""";
 
@@ -191,7 +192,27 @@ public class GameService {
                         rs.getString("source"), new GameView.Player(rs.getLong("w_id"), rs.getString("w_username"), rs.getString("w_name")),
                         new GameView.Player(rs.getLong("b_id"), rs.getString("b_username"), rs.getString("b_name")), rs.getInt("ply_count"),
                         rs.getTimestamp("played_at").toInstant(), (Integer) rs.getObject("white_rating_delta"),
-                        (Integer) rs.getObject("black_rating_delta"), (Long) rs.getObject("tournament_pairing_id")))
+                        (Integer) rs.getObject("black_rating_delta"), (Long) rs.getObject("tournament_pairing_id"),
+                        GameView.Opening.of(rs.getString("opening_eco"), rs.getString("opening_name"))))
+                .list();
+    }
+
+    /** Finished games of one opening family, newest first, optionally in one time category. */
+    @Transactional(readOnly = true)
+    public List<GameListItem> listByOpeningFamily(String family, TimeCategory category, int limit) {
+        return jdbc.sql("SELECT " + LIST_COLUMNS + """
+                         FROM game g JOIN app_user w ON w.id = g.white_id JOIN app_user b ON b.id = g.black_id
+                        WHERE g.status = 'FINISHED' AND split_part(g.opening_name, ':', 1) = :family
+                          AND (CAST(:category AS VARCHAR) IS NULL OR g.category = :category)
+                        ORDER BY g.played_at DESC, g.id DESC LIMIT :limit""")
+                .param("family", family).param("category", category == null ? null : category.name()).param("limit", limit)
+                .query((rs, row) -> new GameListItem(rs.getLong("id"), rs.getString("status"), rs.getString("result"),
+                        rs.getString("termination"), rs.getString("category"), rs.getString("time_control"), rs.getBoolean("rated"),
+                        rs.getString("source"), new GameView.Player(rs.getLong("w_id"), rs.getString("w_username"), rs.getString("w_name")),
+                        new GameView.Player(rs.getLong("b_id"), rs.getString("b_username"), rs.getString("b_name")), rs.getInt("ply_count"),
+                        rs.getTimestamp("played_at").toInstant(), (Integer) rs.getObject("white_rating_delta"),
+                        (Integer) rs.getObject("black_rating_delta"), (Long) rs.getObject("tournament_pairing_id"),
+                        GameView.Opening.of(rs.getString("opening_eco"), rs.getString("opening_name"))))
                 .list();
     }
 
@@ -625,7 +646,13 @@ public class GameService {
                 game.currentFen, game.comment, game.playedAt, game.whiteRatingBefore, game.whiteRatingDelta,
                 game.blackRatingBefore, game.blackRatingDelta, game.pgn, moves,
                 game.correctedAt == null ? null : new GameView.Correction(game.correctionReason, players.get(game.correctedBy), game.correctedAt),
-                clock(game.id));
+                clock(game.id), opening(game.id));
+    }
+
+    /** Read separately: the opening columns are kept by OpeningClassifier, not by the entity. */
+    private GameView.Opening opening(long gameId) {
+        return jdbc.sql("SELECT opening_eco, opening_name FROM game WHERE id = ?").param(gameId)
+                .query((rs, row) -> GameView.Opening.of(rs.getString(1), rs.getString(2))).optional().orElse(null);
     }
 
     /** A game that is no longer live has its clock stopped where it stands (see ChessClockService). */

@@ -28,6 +28,7 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
@@ -96,6 +97,16 @@ public class AdminController {
     @PostMapping("/users/{id}/enable")
     UserView enable(@PathVariable long id, @AuthenticationPrincipal CurrentUser admin) {
         return authService.setEnabled(admin.id(), id, true);
+    }
+
+    /** {@code null} leaves a field as it is. Changing a username changes the name used to log in. */
+    record ProfileRequest(@Size(max = 1000) String displayName, @Size(max = 1000) String username) {
+    }
+
+    @PutMapping("/users/{id}/profile")
+    public UserView updateProfile(@PathVariable long id, @Valid @RequestBody ProfileRequest body,
+                                  @AuthenticationPrincipal CurrentUser admin) {
+        return userService.updateProfile(admin.id(), id, body.username(), body.displayName());
     }
 
     /** Creates a player without a login, for family members who will not manage an account themselves. */
