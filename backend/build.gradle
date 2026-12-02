@@ -1,8 +1,16 @@
 plugins {
     id 'java'
+    id 'jacoco'
     id 'org.springframework.boot' version '3.5.16'
     id 'io.spring.dependency-management' version '1.1.7'
 }
+
+// Security fixes released after Spring Boot 3.5.16 (the last free 3.5 release):
+//  - PostgreSQL driver 42.7.12+: channelBinding=require could be silently downgraded (CVE-2026-54291);
+//    the Neon URLs use channel_binding=require. 42.7.14+ also stops leaking send-buffer bytes (CVE-2026-107315).
+//  - Tomcat 10.1.56+ and 10.1.61+: several fixes, including HTTP/2 request mix-ups (CVE-2026-101356).
+ext['postgresql.version'] = '42.7.15'
+ext['tomcat.version'] = '10.1.62'
 
 group = 'no.sjakkportal'
 version = '0.1.0'
@@ -46,7 +54,37 @@ tasks.named('test') {
     }
     // Phase 1 is deliberately red: report every failure instead of stopping at the first.
     ignoreFailures = providers.gradleProperty('reportOnly').isPresent()
+    finalizedBy 'jacocoTestReport'
 }
+
+// Coverage: an HTML report in build/reports/jacoco, and a floor that fails the build if coverage drops.
+jacoco {
+    toolVersion = '0.8.14'
+}
+
+tasks.named('jacocoTestReport') {
+    dependsOn 'test'
+    reports {
+        xml.required = true
+        html.required = true
+    }
+}
+
+// Measured at 94 % of lines and 84 % of branches (2 Dec 2026); the floor leaves a little room.
+tasks.named('jacocoTestCoverageVerification') {
+    dependsOn 'test'
+    violationRules {
+        rule {
+            limit { counter = 'LINE'; minimum = 0.92 }
+            limit { counter = 'BRANCH'; minimum = 0.80 }
+        }
+    }
+}
+
+tasks.named('check') {
+    dependsOn 'jacocoTestCoverageVerification'
+}
+
 
 // A fixed name so the Dockerfile does not depend on the version number.
 tasks.named('bootJar') {

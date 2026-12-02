@@ -48,7 +48,7 @@ function Ranking({ rows, category }: { rows: LeaderboardRow[]; category: Categor
       <tbody>
         {rows.map((row) => (
           <tr key={row.user.id} className="border-b border-mist">
-            <td className={`py-3 pr-2 font-display text-2xl font-bold ${row.rank === 1 ? 'text-brass' : 'text-walnut'}`}>{row.rank}</td>
+            <td className={`py-3 pr-2 font-display text-2xl font-bold ${row.rank === 1 ? 'text-brass-dark' : 'text-walnut'}`}>{row.rank}</td>
             <td className="py-3 pr-2">
               <Link to={`/players/${row.user.id}`} className="inline-flex items-center gap-3 font-bold hover:underline">
                 <PlayerBadge player={row.user} />

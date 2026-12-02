@@ -23,27 +23,30 @@ export function Board({ fen, orientation = 'white', lastMoveUci, arrows = [], on
 
   return (
     <div role="img" aria-label={label} className="aspect-square w-full overflow-hidden rounded-sm shadow-[0_0_0_7px_#5b3a24,0_0_0_9px_#3a2414,0_10px_24px_7px_rgb(0_0_0/0.35)]">
-      <Chessboard
-        options={{
-          id,
-          position: fen,
-          boardOrientation: orientation,
-          lightSquareStyle: { backgroundColor: '#E9D9B4' },
-          darkSquareStyle: { backgroundColor: '#8A6244' },
-          lightSquareNotationStyle: { color: '#8A6244', fontWeight: 700, fontSize: '0.8rem' },
-          darkSquareNotationStyle: { color: '#E9D9B4', fontWeight: 700, fontSize: '0.8rem' },
-          squareStyles,
-          arrows,
-          allowDragging: !!onMove,
-          allowDrawingArrows: false,
-          showNotation: !plain,
-          animationDurationInMs: 180,
-          onPieceDrop: onMove
-            ? ({ sourceSquare, targetSquare, piece }: PieceDropHandlerArgs) =>
-                targetSquare ? onMove(sourceSquare, targetSquare, piece.pieceType) : false
-            : undefined,
-        }}
-      />
+      {/* The board library makes every piece a Tab stop; a board that only shows a position should not be one. */}
+      <div inert={!onMove} className="h-full w-full">
+        <Chessboard
+          options={{
+            id,
+            position: fen,
+            boardOrientation: orientation,
+            lightSquareStyle: { backgroundColor: '#E9D9B4' },
+            darkSquareStyle: { backgroundColor: '#8A6244' },
+            lightSquareNotationStyle: { color: '#8A6244', fontWeight: 700, fontSize: '0.8rem' },
+            darkSquareNotationStyle: { color: '#E9D9B4', fontWeight: 700, fontSize: '0.8rem' },
+            squareStyles,
+            arrows,
+            allowDragging: !!onMove,
+            allowDrawingArrows: false,
+            showNotation: !plain,
+            animationDurationInMs: 180,
+            onPieceDrop: onMove
+              ? ({ sourceSquare, targetSquare, piece }: PieceDropHandlerArgs) =>
+                  targetSquare ? onMove(sourceSquare, targetSquare, piece.pieceType) : false
+              : undefined,
+          }}
+        />
+      </div>
     </div>
   );
 }

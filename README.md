@@ -165,13 +165,15 @@ npm run build && npm start               # backend on :8080 with the Neon variab
 
 ```bash
 cd backend && ./gradlew test             # 1202 tests against the PostgreSQL from docker compose
-cd frontend && npm test                  # 286 tests, including the engine driver against real Stockfish
+cd backend && ./gradlew check            # the same, plus coverage; fails below 92 % of lines or 80 % of branches
+cd frontend && npm test                  # 297 tests, including the engine driver against real Stockfish
 cd frontend && npm run coverage          # the same, with coverage; fails below 93 % of lines
 cd frontend && npm run build             # type-check and production build
 ```
 
 `./gradlew test -PreportOnly` runs every test without stopping the build on failures; the report is
-written to `backend/build/reports/tests/test/index.html`. CI runs both suites on every push
+written to `backend/build/reports/tests/test/index.html`, and the coverage report to
+`backend/build/reports/jacoco/test/html/index.html`. CI runs both suites, with coverage, on every push
 ([.github/workflows/ci.yml](.github/workflows/ci.yml)).
 
 ## Configuration

@@ -90,7 +90,7 @@ function TopFive() {
       <ol className="ruled mt-3">
         {board.data?.slice(0, 5).map((row) => (
           <li key={row.user.id} className="flex items-center gap-3 py-2.5">
-            <span className={`w-7 text-right font-display text-xl font-bold ${row.rank === 1 ? 'text-brass' : 'text-walnut'}`}>{row.rank}</span>
+            <span className={`w-7 text-right font-display text-xl font-bold ${row.rank === 1 ? 'text-brass-dark' : 'text-walnut'}`}>{row.rank}</span>
             <PlayerBadge player={row.user} size="sm" />
             <Link to={`/players/${row.user.id}`} className="flex-1 font-bold hover:underline">{row.user.displayName}</Link>
             <span className="font-display text-xl font-bold">{row.rating}</span>

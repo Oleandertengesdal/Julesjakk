@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../lib/api';
 import { kariUser, makeUser } from '../test/fixtures';
 import { authAs, mockApi, renderPage } from '../test/harness';
-import { ChangePasswordPage, RegisterPage, ResetPasswordPage } from './AuthPages';
+import { ChangePasswordPage, LoginPage, RegisterPage, ResetPasswordPage } from './AuthPages';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -67,6 +67,24 @@ describe('ChangePasswordPage', () => {
     await user.click(screen.getByRole('button', { name: 'Lagre og logg inn på nytt' }));
     expect(api.post).toHaveBeenCalledWith('/api/auth/change-password', { currentPassword: 'Tmp-1', newPassword: 'mitt-eget' });
     expect(auth.logout).toHaveBeenCalled();
-    expect(await screen.findByText('Side: /login')).toBeInTheDocument();
+    // To the login page with a note, not back to this form after signing in again.
+    expect(await screen.findByText('Side: /login?endret=passord')).toBeInTheDocument();
+  });
+});
+
+describe('LoginPage after a password change', () => {
+  it('confirms the change and sends the user home after signing in', async () => {
+    const login = vi.fn(async () => kariUser);
+    const { user } = renderPage(<LoginPage />, { url: '/login?endret=passord', route: '/login', user: null, auth: authAs(null, { login }) });
+    expect(screen.getByRole('status')).toHaveTextContent('Passordet er endret. Logg inn med det nye passordet.');
+    await user.type(screen.getByLabelText('Brukernavn'), 'kari');
+    await user.type(screen.getByLabelText('Passord'), 'mitt-eget-passord');
+    await user.click(screen.getByRole('button', { name: 'Logg inn' }));
+    expect(await screen.findByText('Side: /')).toBeInTheDocument();
+  });
+
+  it('says nothing about a change on a normal visit', () => {
+    renderPage(<LoginPage />, { url: '/login', route: '/login', user: null });
+    expect(screen.queryByText(/Passordet er endret/)).toBeNull();
   });
 });

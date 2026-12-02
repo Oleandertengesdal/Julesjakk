@@ -73,6 +73,11 @@ export function LoginPage() {
 
   return (
     <AuthFrame title="Logg inn">
+      {params.get('endret') === 'passord' && (
+        <p role="status" className="mb-4 rounded-lg border-2 border-moss bg-white px-4 py-3 font-bold text-moss">
+          Passordet er endret. Logg inn med det nye passordet.
+        </p>
+      )}
       <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
         <TextField label="Brukernavn" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus />
         <TextField label="Passord" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
@@ -145,9 +150,10 @@ export function ChangePasswordPage() {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const { error, busy, submit } = useSubmit(() => api.post('/api/auth/change-password', { currentPassword: current, newPassword: next }), async () => {
-    // Changing the password ends every session, including this one.
+    // Changing the password ends every session, including this one. Leave this page first, so its
+    // sign-in guard doesn't send the user back here after they log in again.
+    navigate('/login?endret=passord', { replace: true });
     await logout();
-    navigate('/login', { replace: true });
   });
 
   return (

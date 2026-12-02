@@ -21,6 +21,20 @@ describe('Board', () => {
   });
 });
 
+describe('Board and the keyboard', () => {
+  it('keeps a display-only board out of the Tab order, so keyboard users skip past it', () => {
+    render(<Board fen={START_FEN} id="look" label="Stillingen" />);
+    // The pieces are inert; the board itself keeps its description for screen readers.
+    expect(screen.getByTestId('chessboard-look').closest('[inert]')).not.toBeNull();
+    expect(screen.getByRole('img', { name: 'Stillingen' })).not.toHaveAttribute('inert');
+  });
+
+  it('leaves a board that takes moves reachable by keyboard', () => {
+    render(<Board fen={START_FEN} id="play" label="Brettet" onMove={() => true} />);
+    expect(screen.getByTestId('chessboard-play').closest('[inert]')).toBeNull();
+  });
+});
+
 describe('EvalBar', () => {
   it('shows the evaluation from White\'s side, and mate as M', () => {
     const { rerender } = render(<EvalBar score={{ cp: 150 }} />);

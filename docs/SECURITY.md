@@ -233,6 +233,20 @@ No secrets are in the repository or in the frontend bundle. `VITE_*` values are 
 - **Admin trust.** An admin can register and confirm any result. Admin actions are audited, not prevented.
 - **Analysis trust.** The browser computes engine analysis. A determined user could submit a fabricated
   analysis of their own game. Analyses never affect ratings, and they are validated for shape and range.
+- **Fair play is a courtesy.** The two players of a live game don't get the engine tab, but Stockfish runs
+  in the browser, and nothing stops a player from opening an engine elsewhere.
+- **Spring Boot 3.5 is past its free support.** 3.5.16 (June 2026) was the last free release; later Spring
+  Framework 6.2 fixes are sold as commercial support. As of December 2026 those fixes concern features this
+  app doesn't use (JSP, FreeMarker, XSLT, WebFlux, SpEL compilation). Two libraries with relevant fixes are
+  pinned to newer versions in `backend/build.gradle`: the PostgreSQL driver (42.7.15; the channel-binding
+  downgrade CVE-2026-54291 matters because the Neon URLs require channel binding) and Tomcat (10.1.62).
+  Moving to Spring Boot 4 is the lasting fix.
+
+## Dependency checks
+
+Before a release: `npm audit` in `frontend/` and the repository root, and a look at the security pages
+for Spring, Tomcat and the PostgreSQL driver for anything newer than the versions in `build.gradle`.
+On 2 December 2026, `npm audit` reported no known vulnerabilities.
 
 ## How this is tested
 

@@ -30,9 +30,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return session.user;
   }, []);
 
+  /** Always signs out here, even when the server has already ended the session (after a password change, say). */
   const logout = useCallback(async () => {
     try {
       await api.post('/api/auth/logout');
+    } catch {
+      // Nothing left to end on the server.
     } finally {
       api.setAccessToken(null);
       setUser(null);

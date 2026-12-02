@@ -50,10 +50,15 @@
     line-height: 1.12;
     text-wrap: balance;
   }
+  /* Dark brass on paper and light birch on the green and dark surfaces: at least 3:1 either way. */
   :focus-visible {
-    outline: 3px solid var(--color-brass);
+    outline: 3px solid var(--color-brass-dark);
     outline-offset: 2px;
     border-radius: 3px;
+  }
+  /* The ring sits just outside the element, so what counts is the surface around it. */
+  :where(.felt, .bg-felt, .bg-felt-deep, .bg-spruce, .bg-spruce-2, .bg-spruce-3, .bg-walnut, .bg-ink, .bg-berry, .bg-moss) :focus-visible {
+    outline-color: var(--color-birch);
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {

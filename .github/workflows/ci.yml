@@ -32,14 +32,20 @@ jobs:
           distribution: temurin
           java-version: '21'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Test
-        run: ./gradlew --no-daemon test
+      - name: Tests with coverage (fails below the floor in build.gradle)
+        run: ./gradlew --no-daemon check
       - name: Upload test report
         if: failure()
         uses: actions/upload-artifact@v4
         with:
           name: backend-test-report
           path: backend/build/reports/tests/test
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: backend-coverage
+          path: backend/build/reports/jacoco/test/html
 
   frontend:
     runs-on: ubuntu-latest
