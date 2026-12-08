@@ -61,6 +61,7 @@ The design follows three rules.
 | `importer` | Lichess/Chess.com link parsing and fetching |
 | `stats` | Leaderboards, family records, player statistics, badges, matchup forecasts |
 | `opening` | The opening book, naming each game's opening, opening statistics |
+| `hosting` | Keeping the free Render server awake in chosen hours ([holidays](DEPLOYMENT.md#christmas-holidays)) |
 | `common` | Error catalog, problem responses, trace ids, sanitising, audit log |
 
 ### Frontend structure

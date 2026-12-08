@@ -196,6 +196,10 @@ Backend settings are environment variables; the defaults suit local development 
 | `SJAKKPORTAL_ADMIN_PASSWORD` | empty | Its temporary password; it must be changed at first login |
 | `SJAKKPORTAL_CLIENT_IP_HEADER` | empty | Header to take the client address from, for per-address rate limits. Empty: the connection address. See [docs/SECURITY.md](docs/SECURITY.md#client-address-behind-proxies) |
 | `SJAKKPORTAL_CLIENT_IP_TRUSTED_HOPS` | `1` | Which entry of that header to use, counted from the right |
+| `RENDER_EXTERNAL_URL` | set by Render | The server's public address. The keep-awake pings go to it ([holidays](docs/DEPLOYMENT.md#christmas-holidays)) |
+| `SJAKKPORTAL_KEEP_AWAKE_URL` | `RENDER_EXTERNAL_URL` | Address to ping instead. Empty, and no `RENDER_EXTERNAL_URL`: keep-awake is off |
+| `SJAKKPORTAL_KEEP_AWAKE_FROM` | `2026-12-20` | First day the server is kept awake 07:30–22:00 Oslo time |
+| `SJAKKPORTAL_KEEP_AWAKE_UNTIL` | `2027-01-12` | Last day (included) |
 | `VITE_API_URL` | empty | Frontend build: API base URL. Empty when `/api` is on the same origin (the dev proxy, the Vercel rewrite) |
 | `VITE_WS_URL` | empty | Frontend build: WebSocket URL. In production `wss://<render-service>.onrender.com/ws` |
 

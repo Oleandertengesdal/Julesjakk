@@ -52,7 +52,7 @@ public class SecurityConfig {
                         .requestMatchers("/api/auth/login", "/api/auth/register", "/api/auth/refresh",
                                 "/api/auth/logout", "/api/auth/reset-password").permitAll()
                         .requestMatchers(org.springframework.http.HttpMethod.GET, "/api/ping").permitAll()
-                        .requestMatchers("/actuator/health").permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/liveness").permitAll()
                         .requestMatchers("/actuator/**").denyAll()
                         .requestMatchers("/ws/**").permitAll()   // the WebSocket handshake authenticates itself
                         .requestMatchers("/api/admin/**").hasRole("ADMIN")

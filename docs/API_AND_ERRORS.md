@@ -141,7 +141,8 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 |--------|------|------|-------|
 | GET | `/api/tv` | Player | What TV mode should show now |
 | GET | `/api/ping` | Public | 204, no database access. Used while waking a sleeping server |
-| GET | `/actuator/health` | Public | `{"status":"UP"}` including the database check. Render's health check |
+| GET | `/actuator/health` | Public | `{"status":"UP",…}` including the database check (also names the health groups, no details) |
+| GET | `/actuator/health/liveness` | Public | `{"status":"UP"}` without touching the database. Render's health check, called every 5 seconds |
 
 ## WebSocket
 

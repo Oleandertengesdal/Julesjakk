@@ -9,6 +9,12 @@ spring:
       # Small on purpose: free-tier hosts have 512 MB of memory and the free database few connections.
       maximum-pool-size: ${DATABASE_POOL_SIZE:5}
       connection-timeout: 20000
+      # Neon's free database sleeps after 5 minutes without queries, and its free monthly hours run out if it
+      # never does. So idle connections close after a minute, and there are no keep-alive queries (HikariCP's
+      # default sends one every 2 minutes). The first query after a quiet spell reconnects in under a second.
+      minimum-idle: 0
+      idle-timeout: 60000
+      keepalive-time: 0
   jpa:
     open-in-view: false
     hibernate:
@@ -38,6 +44,10 @@ management:
   endpoint:
     health:
       show-details: never
+      # /actuator/health/liveness answers without the database. Render's health check, which runs every
+      # 5 seconds, uses it so the database can sleep. /actuator/health still checks the database.
+      probes:
+        enabled: true
 
 sjakkportal:
   database:
@@ -57,6 +67,17 @@ sjakkportal:
   bootstrap-admin:
     username: ${SJAKKPORTAL_ADMIN_USERNAME:}
     password: ${SJAKKPORTAL_ADMIN_PASSWORD:}
+  keep-awake:
+    # Christmas 2026: the server stays awake 07:30–22:00 Oslo time from 20 December to 12 January, so nobody
+    # waits for Render's free server to start. Render sets RENDER_EXTERNAL_URL; elsewhere this is off.
+    # See KeepAwakePinger and docs/DEPLOYMENT.md.
+    url: ${SJAKKPORTAL_KEEP_AWAKE_URL:${RENDER_EXTERNAL_URL:}}
+    from: ${SJAKKPORTAL_KEEP_AWAKE_FROM:2026-12-20}
+    until: ${SJAKKPORTAL_KEEP_AWAKE_UNTIL:2027-01-12}
+    daily-from: "07:30"
+    daily-until: "22:00"
+    zone: Europe/Oslo
+    interval: 10m
   client-ip:
     header: ${SJAKKPORTAL_CLIENT_IP_HEADER:}
     trusted-hops: ${SJAKKPORTAL_CLIENT_IP_TRUSTED_HOPS:1}

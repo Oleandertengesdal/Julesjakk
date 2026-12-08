@@ -13,7 +13,7 @@ class JwtServiceKeyTest {
 
     private static JwtService withSecret(String secret) {
         return new JwtService(new SjakkportalProperties(new SjakkportalProperties.Jwt(secret, Duration.ofMinutes(15), Duration.ofDays(30)),
-                null, null, null, null, null));
+                null, null, null, null, null, null));
     }
 
     @Test

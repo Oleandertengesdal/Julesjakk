@@ -8,7 +8,7 @@ services:
     region: frankfurt     # closest Render region to Norway
     dockerfilePath: ./backend/Dockerfile
     dockerContext: ./backend
-    healthCheckPath: /actuator/health
+    healthCheckPath: /actuator/health/liveness   # every 5 s; doesn't query the database, so Neon can sleep
     autoDeploy: true
     buildFilter:
       paths:

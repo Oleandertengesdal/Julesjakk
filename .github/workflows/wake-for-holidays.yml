@@ -1,0 +1,49 @@
+# Wakes the Render backend before 08:00 on every day of the Christmas holidays.
+#
+# Render's free server sleeps after 15 quiet minutes, and a sleeping server can't wake itself. This wakes it
+# in the morning; from then on the backend keeps itself awake until 22:00 (KeepAwakePinger, configured in
+# application.yml). The hourly runs are a safety net in case Render restarted it. See docs/DEPLOYMENT.md.
+#
+# GitHub's schedules are in UTC, and Oslo is UTC+1 in winter. GitHub can start scheduled runs late, which is
+# why there are three morning attempts. Keep the dates in step with sjakkportal.keep-awake.
+name: Wake the server for the holidays
+
+on:
+  schedule:
+    - cron: '25,40,50 6 20-31 12 *'   # 07:25, 07:40, 07:50 Oslo time, 20–31 December
+    - cron: '25,40,50 6 1-12 1 *'     # the same, 1–12 January
+    - cron: '7 7-20 20-31 12 *'       # every hour 08:07–21:07 Oslo time, 20–31 December
+    - cron: '7 7-20 1-12 1 *'         # the same, 1–12 January
+  workflow_dispatch:                  # "Run workflow" in the Actions tab, to test it any day
+
+permissions: {}
+
+env:
+  API_URL: https://sjakkportal-api.onrender.com   # the backend address, as in frontend/vercel.json
+  FIRST_DAY: '2026-12-20'
+  LAST_DAY: '2027-01-12'
+
+jobs:
+  wake:
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Wake the backend and wait until it answers
+        run: |
+          today=$(TZ=Europe/Oslo date +%F)
+          if [ "$GITHUB_EVENT_NAME" = schedule ] && { [[ "$today" < "$FIRST_DAY" ]] || [[ "$today" > "$LAST_DAY" ]]; }; then
+            echo "$today is outside $FIRST_DAY – $LAST_DAY; nothing to do."
+            exit 0
+          fi
+          # A sleeping server takes about a minute to start; Render holds the first request while it does.
+          for attempt in 1 2 3 4 5 6; do
+            started=$(date +%s)
+            if curl --silent --fail --max-time 90 --output /dev/null "$API_URL/api/ping"; then
+              echo "Awake (attempt $attempt, answered in $(( $(date +%s) - started )) s)."
+              exit 0
+            fi
+            echo "No answer yet (attempt $attempt); trying again."
+            sleep 15
+          done
+          echo "::error::$API_URL did not answer. Check the service on Render."
+          exit 1

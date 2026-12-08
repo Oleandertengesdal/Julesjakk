@@ -109,7 +109,8 @@ class AccessControlMatrixTest extends ApiIntegrationTest {
             new Endpoint("POST", "/api/admin/games/{id}/annul", Access.ADMIN, Map.of("reason", "x")),
             new Endpoint("GET", "/api/tv", Access.PLAYER, null),
             new Endpoint("GET", "/api/ping", Access.PUBLIC, null),
-            new Endpoint("GET", "/actuator/health", Access.PUBLIC, null));
+            new Endpoint("GET", "/actuator/health", Access.PUBLIC, null),
+            new Endpoint("GET", "/actuator/health/liveness", Access.PUBLIC, null));
 
     @Autowired
     @Qualifier("requestMappingHandlerMapping")
