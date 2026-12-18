@@ -7,7 +7,7 @@ import { drop } from '../test/boardMock';
 import { analyse, evaluate } from '../test/engineMock';
 import { adminRef, adminUser, kari, kariUser, makeAnalysis, makeGame, makeMatchup, makeUser, ola, olaUser, per, playMoves, SCHOLARS_MATE } from '../test/fixtures';
 import { mockApi, renderPage, type Routes } from '../test/harness';
-import { emit } from '../test/liveMock';
+import { emit, resync } from '../test/liveMock';
 import MatchPage from './MatchPage';
 
 vi.mock('../lib/live', () => import('../test/liveMock'));
@@ -266,6 +266,14 @@ describe('a live game', () => {
     expect(api.get.mock.calls.filter(([p]) => p === '/api/games/17').length).toBeGreaterThan(before);
   });
 
+  it('fetches the game again after missing updates (socket reconnected, phone unlocked)', async () => {
+    const { api } = await open(live());
+    const after = live({ moves: playMoves('d4'), plyCount: 1, currentFen: playMoves('d4')[0].fen });
+    api.get.mockImplementation(async (path: string) => (path === '/api/games/17' ? after : makeMatchup()) as never);
+    await act(async () => { resync(); });
+    expect(await screen.findByRole('button', { name: 'd4' })).toBeInTheDocument();
+  });
+
   it('follows moves made on another phone', async () => {
     await open(live());
     act(() => emit('/topic/games/17', { type: 'game', game: live({ moves: playMoves('d4'), plyCount: 1, currentFen: playMoves('d4')[0].fen }) }));
@@ -381,4 +389,93 @@ it('shows a problem screen for a game that does not exist', async () => {
   renderPage(<MatchPage />, { url: '/matches/17', route: '/matches/:id', user: kariUser });
   expect(await screen.findByText('Finner det ikke')).toBeInTheDocument();
   expect(ola.id).toBe(3);
+});
+
+describe('live entry at the board', () => {
+  const live = (extra: Partial<Game> = {}) => makeGame({ status: 'LIVE', result: undefined, termination: undefined, timeControl: '15+10',
+    whiteRatingDelta: undefined, blackRatingDelta: undefined, moves: [], plyCount: 0, currentFen: START_FEN, ...extra });
+  const afterE4 = (extra: Partial<Game> = {}) => live({ moves: playMoves('e4'), plyCount: 1, currentFen: playMoves('e4')[0].fen, ...extra });
+
+  it('takes back the last move after a mis-drag', async () => {
+    const { user, api } = await open(afterE4(), { post: [['/api/games/17/moves/undo', live()]] });
+    expect(screen.getByRole('button', { name: 'e4' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Angre siste trekk' }));
+    expect(api.post).toHaveBeenCalledWith('/api/games/17/moves/undo', { expectedPly: 1 });
+    expect(await screen.findByTestId('chessboard-live-17')).toHaveAttribute('data-fen', START_FEN);
+    expect(screen.queryByRole('button', { name: 'e4' })).toBeNull();
+  });
+
+  it('offers no take-back before the first move, nor to outsiders', async () => {
+    await open(live());
+    expect(screen.queryByRole('button', { name: 'Angre siste trekk' })).toBeNull();
+    vi.restoreAllMocks();
+    await open(afterE4(), { user: makeUser(per) });
+    expect(screen.queryAllByRole('button', { name: 'Angre siste trekk' })).toHaveLength(0);
+  });
+
+  it('reloads when the take-back raced another phone', async () => {
+    const { user, api } = await open(afterE4(), { post: [['/api/games/17/moves/undo', new ApiError(409, 'CHESS-GAME-005', 'Partiet ble endret.', null)]] });
+    const before = api.get.mock.calls.filter(([p]) => p === '/api/games/17').length;
+    await user.click(screen.getByRole('button', { name: 'Angre siste trekk' }));
+    expect(await screen.findByText(/Partiet ble endret/)).toBeInTheDocument();
+    expect(api.get.mock.calls.filter(([p]) => p === '/api/games/17').length).toBeGreaterThan(before);
+  });
+
+  it('does not send a second move while the first is still on its way', async () => {
+    let release: (value: unknown) => void = () => {};
+    const { api } = await open(live());
+    api.post.mockImplementation(() => new Promise<unknown>((resolve) => { release = resolve; }) as Promise<never>);
+    // The server is slow (waking up); the piece snaps back and the player drags again.
+    act(() => { drop('live-17', 'e2', 'e4'); });
+    let second = true;
+    act(() => { second = drop('live-17', 'e2', 'e4'); });
+    expect(second).toBe(false);
+    expect(api.post).toHaveBeenCalledTimes(1);
+    await act(async () => { release({}); });
+  });
+
+  it('shows the board from Black\'s side to the Black player', async () => {
+    await open(live(), { user: olaUser });
+    expect(board('live-17')).toHaveAttribute('data-orientation', 'black');
+    vi.restoreAllMocks();
+  });
+
+  it('shows the board from White\'s side to White and to onlookers', async () => {
+    await open(live());
+    expect(board('live-17')).toHaveAttribute('data-orientation', 'white');
+  });
+
+  it('only offers endings that fit the result, and a draw defaults to agreement', async () => {
+    const { user } = await open(live());
+    const how = () => screen.getByLabelText('Hvordan') as HTMLSelectElement;
+    const offered = () => Array.from(how().options).map((o) => o.value);
+    await user.selectOptions(screen.getByLabelText('Resultat'), 'Remis');
+    expect(how().value).toBe('AGREEMENT');
+    expect(offered()).not.toContain('RESIGNATION');
+    expect(offered()).toContain('THREEFOLD_REPETITION');
+    await user.selectOptions(screen.getByLabelText('Resultat'), 'Hvit vant');
+    expect(how().value).toBe('RESIGNATION');
+    expect(offered()).not.toContain('AGREEMENT');
+    expect(offered()).toContain('TIMEOUT');
+  });
+
+  it('starts a tournament game over instead of aborting it', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
+    const { user, api } = await open(afterE4({ tournamentPairingId: 5 }),
+      { post: [['/api/games/17/abort', live({ status: 'SCHEDULED', tournamentPairingId: 5 })]] });
+    expect(screen.queryByRole('button', { name: 'Avbryt partiet' })).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Start på nytt' }));
+    expect(confirm.mock.calls[0][0]).toMatch(/på nytt/);
+    expect(api.post).toHaveBeenCalledWith('/api/games/17/abort', {});
+  });
+});
+
+describe('cancelling a rejection', () => {
+  it('rejects nothing when the reason prompt is cancelled', async () => {
+    vi.spyOn(window, 'prompt').mockReturnValue(null);
+    const { user, api } = await open(makeGame({ status: 'PENDING', registeredBy: kari, whiteRatingDelta: undefined, blackRatingDelta: undefined }),
+      { user: olaUser, post: [['/api/games/17/reject', makeGame({ status: 'REJECTED' })]] });
+    await user.click(screen.getByRole('button', { name: 'Avvis' }));
+    expect(api.post).not.toHaveBeenCalled();
+  });
 });

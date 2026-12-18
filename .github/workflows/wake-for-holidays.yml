@@ -1,19 +1,21 @@
-# Wakes the Render backend before 08:00 on every day of the Christmas holidays.
+# Wakes the Render backend at 10:00 on every day of the Christmas holidays (20 December – 1 January).
 #
 # Render's free server sleeps after 15 quiet minutes, and a sleeping server can't wake itself. This wakes it
-# in the morning; from then on the backend keeps itself awake until 22:00 (KeepAwakePinger, configured in
+# in the morning; from then on the backend keeps itself awake until 20:00 (KeepAwakePinger, configured in
 # application.yml). The hourly runs are a safety net in case Render restarted it. See docs/DEPLOYMENT.md.
 #
-# GitHub's schedules are in UTC, and Oslo is UTC+1 in winter. GitHub can start scheduled runs late, which is
-# why there are three morning attempts. Keep the dates in step with sjakkportal.keep-awake.
+# At most 10 hours a day, because Render's free hours are shared with other projects: nothing here runs
+# before 10:00 or after 18:07 Oslo time. GitHub's schedules are in UTC, and Oslo is UTC+1 in winter. GitHub
+# can start scheduled runs late (never early), which is why there are three morning attempts. Keep the dates
+# in step with sjakkportal.keep-awake.
 name: Wake the server for the holidays
 
 on:
   schedule:
-    - cron: '25,40,50 6 20-31 12 *'   # 07:25, 07:40, 07:50 Oslo time, 20–31 December
-    - cron: '25,40,50 6 1-12 1 *'     # the same, 1–12 January
-    - cron: '7 7-20 20-31 12 *'       # every hour 08:07–21:07 Oslo time, 20–31 December
-    - cron: '7 7-20 1-12 1 *'         # the same, 1–12 January
+    - cron: '0,10,20 9 20-31 12 *'    # 10:00, 10:10, 10:20 Oslo time, 20–31 December
+    - cron: '0,10,20 9 1 1 *'         # the same, 1 January
+    - cron: '7 10-17 20-31 12 *'      # every hour 11:07–18:07 Oslo time, 20–31 December
+    - cron: '7 10-17 1 1 *'           # the same, 1 January
   workflow_dispatch:                  # "Run workflow" in the Actions tab, to test it any day
 
 permissions: {}
@@ -21,7 +23,7 @@ permissions: {}
 env:
   API_URL: https://sjakkportal-api.onrender.com   # the backend address, as in frontend/vercel.json
   FIRST_DAY: '2026-12-20'
-  LAST_DAY: '2027-01-12'
+  LAST_DAY: '2027-01-01'
 
 jobs:
   wake:

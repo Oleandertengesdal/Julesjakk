@@ -6,9 +6,13 @@ const player = (id: number, name: string) => ({ id, username: name.toLowerCase()
 function game(id: number, status: TournamentGame['status'], stage: string, result?: TournamentGame['result']): TournamentGame {
   return { id, status, stage, result, category: 'BLITZ', rated: true, white: player(1, 'Mormor'), black: player(2, 'Jonas'), playedAt: '' };
 }
-function pairing(games: TournamentGame[]): Pairing {
-  return { id: 1, board: 1, white: player(1, 'Mormor'), black: player(2, 'Jonas'), bye: false, result: null, advancing: null,
-    currentGame: games[games.length - 1], games };
+function pairing(games: TournamentGame[], decided?: { result: string; advancing: ReturnType<typeof player> }): Pairing {
+  return { id: 1, board: 1, white: player(1, 'Mormor'), black: player(2, 'Jonas'), bye: false, result: decided?.result ?? null,
+    advancing: decided?.advancing ?? null, currentGame: games[games.length - 1], games };
+}
+/** A tie-break game: colours are reversed relative to the pairing (Jonas has White). */
+function reversed(id: number, status: TournamentGame['status'], stage: string, result?: TournamentGame['result']): TournamentGame {
+  return { ...game(id, status, stage, result), white: player(2, 'Jonas'), black: player(1, 'Mormor') };
 }
 
 describe('pairingLabel', () => {
@@ -27,7 +31,19 @@ describe('pairingLabel', () => {
     expect(pairingLabel(pairing([game(1, 'FINISHED', 'MAIN', 'DRAW'), game(2, 'LIVE', 'PLAYOFF')]))).toBe('Lynomspill pågår');
   });
 
-  it('counts the games once a tie-break has decided the match', () => {
-    expect(pairingLabel(pairing([game(1, 'FINISHED', 'MAIN', 'DRAW'), game(2, 'FINISHED', 'PLAYOFF', 'BLACK_WIN')]))).toBe('0–1 (2 partier)');
+  it('counts the games once a tie-break has decided the match, from the pairing\'s point of view', () => {
+    // Jonas wins the replay as White: the row reads "Mormor 0–1 Jonas".
+    expect(pairingLabel(pairing([game(1, 'FINISHED', 'MAIN', 'DRAW'), reversed(2, 'FINISHED', 'MAIN', 'WHITE_WIN')],
+      { result: 'BLACK_WIN', advancing: player(2, 'Jonas') }))).toBe('0–1 (2 partier)');
+    expect(pairingLabel(pairing([game(1, 'FINISHED', 'MAIN', 'DRAW'), reversed(2, 'FINISHED', 'PLAYOFF', 'DRAW'),
+      game(3, 'FINISHED', 'PLAYOFF', 'WHITE_WIN')], { result: 'WHITE_WIN', advancing: player(1, 'Mormor') }))).toBe('1–0 (3 partier)');
+  });
+
+  it('does not look decided while a tie-break is still running or waiting for confirmation', () => {
+    // First of two blitz playoff games finished: the match is not decided yet.
+    expect(pairingLabel(pairing([game(1, 'FINISHED', 'MAIN', 'DRAW'), reversed(2, 'FINISHED', 'PLAYOFF', 'WHITE_WIN')])))
+      .toBe('Lynomspill');
+    expect(pairingLabel(pairing([game(1, 'FINISHED', 'MAIN', 'DRAW'), reversed(2, 'PENDING', 'MAIN', 'WHITE_WIN')])))
+      .toBe('Omspill venter på bekreftelse');
   });
 });

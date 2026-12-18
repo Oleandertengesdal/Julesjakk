@@ -295,14 +295,20 @@ page and on the TV.
 
 - **The phone is authoritative.** The clock runs on the phone, so it keeps working through a bad
   connection. After every press, pause or resume, the phone sends a snapshot to
-  `PUT /api/games/{id}/clock`: `whiteMs`, `blackMs`, `running` (`WHITE`, `BLACK` or none) and an
-  increasing `sequence`.
+  `PUT /api/games/{id}/clock`: `whiteMs`, `blackMs`, `running` (`WHITE`, `BLACK` or none), `paused`
+  (whose clock was running when it was paused, so a reloaded phone can resume the right side) and an
+  increasing `sequence`. The snapshot is worked out when it is sent, not when the button was
+  pressed, so a retry never credits the delay to the running side.
+- **Time base.** The phone measures with the wall clock (`Date.now()`), not `performance.now()`,
+  which some phones stop while the screen is locked. It keeps the screen awake while the clock is
+  open, asking again whenever the page becomes visible, and keeps its state in `localStorage`, so a
+  reload continues from the newest of its own state and the server's.
 - **Latest wins.** The server stores a snapshot only if its sequence is higher than the stored one
   (`ON CONFLICT … WHERE game_clock.sequence < EXCLUDED.sequence`). A delayed or repeated snapshot is
   refused with `CHESS-GAME-005`; the phone drops it, because a newer one is already on its way. Other
   failures are retried every two seconds, and the phone shows that the clock is not saved yet.
 - **Viewers count down without trusting their own clock.** Every game view carries `clock.updatedAt`
-  and `clock.serverNow`. A viewer computes the running side's remaining time as
+  and `clock.serverNow`, both read from the database's clock (`clock_timestamp()`). A viewer computes the running side's remaining time as
   `ms − (serverNow − updatedAt) − (time since the view arrived)`. So a TV whose clock is minutes off
   still shows the right time.
 - **Each press is broadcast** on `/topic/games/{id}` and `/topic/tv`, like a move.
@@ -310,21 +316,27 @@ page and on the TV.
   control. Clock presses are not rate-limited: a bullet game can need several per second.
 - **When the game ends.** As soon as a game leaves LIVE, the server stops its clock and books the
   time used since the last press, so the stored clock shows the time at the end. When a flag falls,
-  the phone offers to register a loss on time (`TIMEOUT`); it never does so on its own.
+  the phone offers to register a loss on time (`TIMEOUT`); it never does so on its own. If the side
+  that would win has only its king left, the server records a draw instead (FIDE 6.9).
+- **Starting over.** When a tournament game is aborted or its result rejected, its clock is deleted
+  together with its moves, so the replay starts with full time.
 - **Increment.** Fischer increment, added to a player's time when they press after their move.
   Black's first press starts White's clock, as on a physical clock.
 
 ## Elo ratings
 
 Every player has three independent ratings: blitz, rapid and classical. A game's category comes from
-its time control `minutes+increment`, using the estimated length `minutes + increment` (60 moves per
-player):
+its time control `minutes+increment`, by Lichess's rule (Chess.com estimates the same way): the estimated
+length is `seconds + 40 × increment`. With unequal times (`5/4`, armageddon) the longer one counts.
 
-| Estimated minutes | Category |
-|-------------------|----------|
-| < 10 | blitz |
-| 10–59 | rapid |
-| ≥ 60, or no clock | classical |
+| Estimated seconds | Category | Examples |
+|-------------------|----------|----------|
+| < 480 | blitz (bullet counts as blitz: there is no bullet rating) | 1+0, 3+2, 5+3, 7+0 |
+| 480–1499 | rapid | 8+0, 5+5, 10+0, 15+10 |
+| ≥ 1500, or no clock | classical | 25+0, 30+0, 25+10, 45+15 |
+
+Games keep the category they were registered with; the rule applies to games registered after it
+changed (18 Dec 2026; before that it was `minutes + increment`, under 10 blitz, under 60 rapid).
 
 If the client sends both a category and a time control and they disagree, the game is refused (`CHESS-GAME-009`).
 
@@ -471,6 +483,10 @@ internally, so ten draws equal five wins exactly.
 | `REPLAY` | Play again with colours reversed, until someone wins |
 | `BLITZ_PLAYOFF` | Two 5+3 blitz games (colours alternate). If still level, one armageddon game |
 | `ARMAGEDDON` | One armageddon game: a draw sends Black through |
+
+An armageddon game has the time control `5/4`: White 5 minutes, Black 4, no increment. White's extra
+minute makes up for Black's draw odds. It is unrated, and the phone clock starts each side from its own
+time (`game_clock.black_initial_ms`).
 
 The bracket is deterministic: replaying the stored results on the same seeds rebuilds the same state.
 That is how it is restored from the database. It is never stored as a graph.

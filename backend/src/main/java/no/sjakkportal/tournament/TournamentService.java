@@ -53,6 +53,8 @@ public class TournamentService {
 
     private static final int MAX_SWISS_ROUNDS = 30;
     private static final String PLAYOFF_TIME_CONTROL = "5+3";
+    /** Armageddon: White has more time, Black has draw odds (a draw sends Black through). */
+    static final String ARMAGEDDON_TIME_CONTROL = "5/4";
 
     public record CreateCommand(String name, String description, TournamentFormat format, TimeCategory category,
                                 String timeControl, Boolean rated, DrawResolution drawResolution, Integer rounds,
@@ -188,6 +190,12 @@ public class TournamentService {
         List<ParticipantRow> participants = participants(tournamentId);
         if (participants.size() < 2) {
             throw new ChessException(ErrorCode.TOURNAMENT_TOO_FEW_PLAYERS);
+        }
+        if (tournament.formatEnum() == TournamentFormat.SWISS && tournament.totalRounds() != null
+                && tournament.totalRounds() > maxSwissRounds(participants.size())) {
+            throw new ChessException(ErrorCode.TOURNAMENT_INVALID_CONFIG,
+                    "For mange runder: med " + participants.size() + " spillere kan hver spille høyst "
+                            + maxSwissRounds(participants.size()) + " runder uten å møte samme motstander to ganger.");
         }
         reseed(tournament, participants);
         participants = participants(tournamentId);
@@ -346,6 +354,14 @@ public class TournamentService {
             return;
         }
         jdbc.sql("UPDATE tournament_round SET status = 'FINISHED', finished_at = now() WHERE id = ?").param(round.id()).update();
+        if (tournament.currentRound() < tournament.totalRounds() && tournament.formatEnum() == TournamentFormat.SWISS
+                && !swissCanContinue(tournament)) {
+            // Everyone left has already met: end here rather than leave the tournament unable to go on.
+            jdbc.sql("UPDATE tournament SET total_rounds = current_round, version = version + 1 WHERE id = ?")
+                    .param(tournament.id()).update();
+            finish(tournament.id());
+            return;
+        }
         if (tournament.currentRound() < tournament.totalRounds()) {
             int next = tournament.currentRound() + 1;
             jdbc.sql("UPDATE tournament SET current_round = ?, version = version + 1 WHERE id = ?").params(next, tournament.id()).update();
@@ -393,6 +409,32 @@ public class TournamentService {
         if (open == 0) {
             completeRoundIfDone(load(tournament.id()));
         }
+    }
+
+    /** Most rounds a Swiss can have without anyone meeting an opponent twice: everyone plays everyone once. */
+    static int maxSwissRounds(int players) {
+        return players % 2 == 0 ? players - 1 : players;
+    }
+
+    /** Whether another Swiss round can be paired without a rematch. */
+    private boolean swissCanContinue(TournamentRow tournament) {
+        try {
+            SwissPairer.pair(swissState(tournament.id(), participants(tournament.id())));
+            return true;
+        } catch (ChessException e) {
+            if (e.errorCode() == ErrorCode.TOURNAMENT_INVALID_STATE) {
+                return false;
+            }
+            throw e;
+        }
+    }
+
+    /** A tournament game was started, reported, rejected or restarted: its tournament page changes too. */
+    @EventListener
+    public void onTournamentGameChanged(no.sjakkportal.game.TournamentGameChangedEvent event) {
+        jdbc.sql("""
+                        SELECT r.tournament_id FROM tournament_pairing p JOIN tournament_round r ON r.id = p.round_id WHERE p.id = ?""")
+                .param(event.pairingId()).query(Long.class).optional().ifPresent(this::changed);
     }
 
     /** Swiss state per player, rebuilt from the decided pairings of earlier rounds. */
@@ -565,7 +607,7 @@ public class TournamentService {
         } else if (stage.equals("ARMAGEDDON")) {
             // Unequal time and draw odds make it a poor measure of strength: never rated.
             category = TimeCategory.BLITZ;
-            timeControl = null;
+            timeControl = ARMAGEDDON_TIME_CONTROL;
             rated = false;
         }
         long gameId = gameService.createScheduled(pairingId, whiteUser, blackUser, category, timeControl, rated, stage,

@@ -142,6 +142,41 @@ class ChessClockApiTest extends ApiIntegrationTest {
     }
 
     @Test
+    void aPausedClockRemembersWhoseTurnItIsSoAReloadedPhoneCanResume() throws Exception {
+        long g = liveGame("5+3");
+        Map<String, Object> paused = snapshot(250_000, 280_000, null, 4);
+        paused.put("paused", "BLACK");
+        MvcResult r = clock(kariT, g, paused);
+        assertThat(r.getResponse().getStatus()).as(r.getResponse().getContentAsString()).isEqualTo(200);
+        assertThat(body(r).get("paused").asText()).isEqualTo("BLACK");
+        assertThat(body(mvc.perform(as(get("/api/games/" + g), olaT)).andReturn()).at("/clock/paused").asText()).isEqualTo("BLACK");
+
+        // Resumed: nothing is paused any more.
+        JsonNode resumed = body(clock(olaT, g, snapshot(250_000, 280_000, "BLACK", 5)));
+        assertThat(resumed.get("paused").isNull()).isTrue();
+    }
+
+    @Test
+    void aClockCannotBeBothRunningAndPaused() throws Exception {
+        long g = liveGame("5+3");
+        Map<String, Object> both = snapshot(250_000, 280_000, "WHITE", 1);
+        both.put("paused", "BLACK");
+        assertThat(clock(kariT, g, both).getResponse().getStatus()).isEqualTo(400);
+    }
+
+    @Test
+    void theTimesAViewerCountsFromComeFromOneClock() throws Exception {
+        long g = liveGame("5+3");
+        JsonNode c = body(clock(kariT, g, snapshot(300_000, 300_000, "WHITE", 1)));
+        // updatedAt and serverNow are read from the database's clock in the same statement as each other.
+        assertThat(Duration.between(Instant.parse(c.get("updatedAt").asText()), Instant.parse(c.get("serverNow").asText())).toMillis())
+                .isBetween(0L, 500L);
+        JsonNode game = body(mvc.perform(as(get("/api/games/" + g), olaT)).andReturn()).get("clock");
+        assertThat(Duration.between(Instant.parse(game.get("updatedAt").asText()), Instant.parse(game.get("serverNow").asText())).toMillis())
+                .isBetween(0L, 2_000L);
+    }
+
+    @Test
     void aBusyClockIsNotSlowedByTheGameSubmissionLimit() throws Exception {
         long g = liveGame("3+2");
         for (int i = 1; i <= 60; i++) {

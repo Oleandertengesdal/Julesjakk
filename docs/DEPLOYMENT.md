@@ -164,25 +164,31 @@ messages, and starts it again on the next request.
 
 ### Christmas holidays
 
-From **20 December 2026 to 12 January 2027** the backend stays awake **07:30–22:00 Oslo time**, so nobody
-waits for it during the day. Two pieces work together:
+From **20 December 2026 to 1 January 2027** the backend is awake **10:00–20:00 Oslo time**, so nobody waits
+for it during the day, and **at most 10 hours a day**, because Render's 750 free hours a month are shared with
+the account's other projects. Two pieces work together:
 
-1. **The backend keeps itself awake.** While the window is open, `KeepAwakePinger` calls the server's own
-   public address (`RENDER_EXTERNAL_URL`, which Render sets) at `/api/ping` every 10 minutes. The request
-   goes out and back in through Render's front door, so Render counts it as traffic. It doesn't touch the
-   database. At 22:00 it stops, and Render puts the server to sleep about 15 minutes later.
-2. **GitHub wakes it in the morning.** A sleeping server can't wake itself, so
-   [`wake-for-holidays.yml`](../.github/workflows/wake-for-holidays.yml) calls `/api/ping` at 07:25, 07:40
-   and 07:50, and checks once an hour during the day in case Render restarted it. It does nothing outside the dates.
+1. **GitHub wakes it at 10:00.** A sleeping server can't wake itself, so
+   [`wake-for-holidays.yml`](../.github/workflows/wake-for-holidays.yml) calls `/api/ping` at 10:00, 10:10
+   and 10:20 (GitHub sometimes starts scheduled runs late, never early), and checks once an hour until 18:07
+   in case Render restarted it. It does nothing outside the dates.
+2. **The backend keeps itself awake.** From 10:00, `KeepAwakePinger` calls the server's own public address
+   (`RENDER_EXTERNAL_URL`, which Render sets) at `/api/ping` every 10 minutes. The request goes out and back
+   in through Render's front door, so Render counts it as traffic. It doesn't touch the database. The last
+   ping is before 19:45, and Render puts the server to sleep 15 minutes after the last request: by 20:00.
 
-Cost: about 14½ instance hours a day, well within the free 750 a month. Neon only runs when someone uses the site.
+Cost: at most 10 instance hours a day, about 130 for the whole holiday. Visits outside 10:00–20:00 still wake
+the server as usual (with the usual wait) and use hours while someone is on the site. Neon only runs when
+someone uses the site.
 
-**To check it**, open Render → service → Logs on a holiday morning: from about 07:30 there is a
-`Kept awake: … answered 204` line every 10 minutes. GitHub → Actions → *Wake the server for the holidays*
-shows the morning runs. The workflow can also be started by hand (*Run workflow*) to test it before the holiday.
+**To check it**, open Render → service → Logs on a holiday morning: from about 10:00 there is a
+`Kept awake: … answered 204` line every 10 minutes, the last one before 19:45. GitHub → Actions → *Wake the
+server for the holidays* shows the morning runs. The workflow can also be started by hand (*Run workflow*)
+to test it before the holiday.
 
-**Other dates**: set `SJAKKPORTAL_KEEP_AWAKE_FROM` and `SJAKKPORTAL_KEEP_AWAKE_UNTIL` on Render, and change the
-dates in the workflow to match. After 12 January both simply stop; nothing needs to be removed.
+**Other dates or hours**: set `SJAKKPORTAL_KEEP_AWAKE_FROM` and `SJAKKPORTAL_KEEP_AWAKE_UNTIL` on Render (the
+hours are `daily-from` and `daily-until` in `application.yml`), and change the workflow to match. After
+1 January both simply stop; nothing needs to be removed.
 
 To remove cold starts entirely, switch the Render service to the **Starter** plan ($7 a month at the
 time of writing), which never sleeps and has more CPU. Change `plan: free` to `plan: starter` in

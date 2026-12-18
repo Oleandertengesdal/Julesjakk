@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { capturedPieces, lastMoveSquares, START_FEN } from './chess';
-import { categoryForTimeControl, percentages, resultMark, signed } from './format';
+import { categoryForTimeControl, clockOfTimeControl, formatTimeControl, percentages, resultMark, signed } from './format';
 
 describe('capturedPieces', () => {
   it('finds nothing captured at the start', () => {
@@ -39,6 +39,32 @@ describe('format helpers', () => {
     expect(categoryForTimeControl('')).toBe('CLASSICAL');
     expect(categoryForTimeControl('fem minutter')).toBeNull();
     expect(categoryForTimeControl('0+0')).toBeNull();
+  });
+
+  it('classifies like Lichess: seconds + 40 × increment, under 480 s blitz, under 1500 s rapid', () => {
+    for (const tc of ['1+0', '3+0', '5+3', '7+0', '4+5']) expect(categoryForTimeControl(tc)).toBe('BLITZ');
+    for (const tc of ['8+0', '7+2', '10+0', '15+10', '24+0', '20+5']) expect(categoryForTimeControl(tc)).toBe('RAPID');
+    for (const tc of ['25+0', '30+0', '20+8', '25+10', '45+15']) expect(categoryForTimeControl(tc)).toBe('CLASSICAL');
+  });
+
+  it('accepts unequal times (armageddon), counted by the longer one', () => {
+    expect(categoryForTimeControl('5/4')).toBe('BLITZ');
+    expect(categoryForTimeControl('10/8')).toBe('RAPID');
+    for (const tc of ['5/', '/4', '5/0', '5+2/4']) expect(categoryForTimeControl(tc)).toBeNull();
+  });
+
+  it('reads the clock of a time control', () => {
+    expect(clockOfTimeControl('5+3')).toEqual({ whiteMs: 300_000, blackMs: 300_000, incrementMs: 3_000 });
+    expect(clockOfTimeControl(' 5 / 4 ')).toEqual({ whiteMs: 300_000, blackMs: 240_000, incrementMs: 0 });
+    expect(clockOfTimeControl('10')).toEqual({ whiteMs: 600_000, blackMs: 600_000, incrementMs: 0 });
+    expect(clockOfTimeControl(undefined)).toBeNull();
+    expect(clockOfTimeControl('0+5')).toBeNull();
+  });
+
+  it('writes unequal times out in words', () => {
+    expect(formatTimeControl('5/4')).toBe('5 mot 4 min');
+    expect(formatTimeControl('5/4+2')).toBe('5 mot 4 min +2');
+    expect(formatTimeControl('15+10')).toBe('15+10');
   });
 
   it('rounds percentages so they always total 100', () => {

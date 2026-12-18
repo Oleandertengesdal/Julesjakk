@@ -24,7 +24,7 @@ public record GameView(long id, String status, String result, String termination
      * {@code running}'s time as {@code xMs - (serverNow - updatedAt) - (time since the view arrived)}.
      */
     @JsonInclude(JsonInclude.Include.ALWAYS)
-    public record Clock(long initialMs, long incrementMs, long whiteMs, long blackMs, String running, int sequence,
+    public record Clock(long initialMs, long blackInitialMs, long incrementMs, long whiteMs, long blackMs, String running, String paused, int sequence,
                         Instant updatedAt, Instant serverNow) {
     }
 

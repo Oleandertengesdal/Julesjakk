@@ -88,7 +88,11 @@ public class RatingService {
         jdbc.sql("""
                         UPDATE game SET white_rating_before = NULL, white_rating_delta = NULL,
                                         black_rating_before = NULL, black_rating_delta = NULL
-                        WHERE category = ? AND (status <> 'FINISHED' OR NOT rated)""").param(c).update();
+                        WHERE category = ? AND (status <> 'FINISHED' OR NOT rated)
+                          -- Only rows with something to clear: a pending game being confirmed right now
+                          -- holds its row lock while it waits for player_rating, and must not be waited for here.
+                          AND (white_rating_before IS NOT NULL OR white_rating_delta IS NOT NULL
+                               OR black_rating_before IS NOT NULL OR black_rating_delta IS NOT NULL)""").param(c).update();
 
         java.util.Map<Long, Standing> table = new java.util.HashMap<>();
         for (RatedGame g : games) {

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { formatClock, remainingFromView, type ServerClock, type Side } from '../lib/clock';
 
 /**
@@ -6,12 +6,9 @@ import { formatClock, remainingFromView, type ServerClock, type Side } from '../
  * counts the running side down from that moment.
  */
 export function PlayerClock({ clock, side, size = 'md' }: { clock: ServerClock | undefined; side: Side; size?: 'md' | 'xl' }) {
-  const [receivedAt, setReceivedAt] = useState(() => performance.now());
+  // Taken while rendering the new clock, so no frame ever pairs a new clock with the old arrival time.
+  const receivedAt = useMemo(() => performance.now(), [clock]);
   const [, setTick] = useState(0);
-
-  useEffect(() => {
-    setReceivedAt(performance.now());
-  }, [clock]);
 
   useEffect(() => {
     if (!clock?.running) return;

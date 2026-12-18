@@ -1,10 +1,11 @@
-import { render, screen, within } from '@testing-library/react';
+import { act, render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AuthContext } from '../lib/auth';
 import { adminUser, kariUser, makeGame } from '../test/fixtures';
 import { authAs, mockApi } from '../test/harness';
+import { pendingGamesChanged } from '../lib/pending';
 import { Layout } from './Layout';
 
 afterEach(() => vi.restoreAllMocks());
@@ -23,6 +24,21 @@ function renderLayout(auth = authAs(kariUser)) {
 }
 
 describe('Layout', () => {
+  it('counts again when a result is confirmed or rejected somewhere on the page, and when the page comes back into view', async () => {
+    let waiting = [makeGame({ status: 'PENDING' }), makeGame({ id: 18, status: 'PENDING' })];
+    mockApi({ get: [['/api/games/pending', () => waiting]] });
+    renderLayout();
+    expect((await screen.findAllByLabelText('2 venter')).length).toBeGreaterThan(0);
+    waiting = waiting.slice(1);
+    await act(async () => { pendingGamesChanged(); });
+    expect((await screen.findAllByLabelText('1 venter')).length).toBeGreaterThan(0);
+    waiting = [];
+    Object.defineProperty(document, 'visibilityState', { value: 'visible', configurable: true });
+    await act(async () => { document.dispatchEvent(new Event('visibilitychange')); });
+    expect(screen.queryAllByLabelText(/venter/)).toHaveLength(0);
+    Reflect.deleteProperty(document, 'visibilityState');
+  });
+
   it('has the main menu, the page, and how many results wait for me', async () => {
     mockApi({ get: [['/api/games/pending', [makeGame({ status: 'PENDING' }), makeGame({ id: 18, status: 'PENDING' })]]] });
     renderLayout();

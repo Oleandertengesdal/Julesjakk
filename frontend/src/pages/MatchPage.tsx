@@ -19,8 +19,9 @@ import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { capturedPieces, START_FEN, uciLineToSan, type SanMove } from '../lib/chess';
 import { openingPath, openingTitle, variationName } from '../lib/openings';
-import { CATEGORY_LABEL, CLASSIFICATION_LABEL, formatDateTime, resultMark, STATUS_LABEL, TERMINATION_LABEL } from '../lib/format';
-import { useTopic } from '../lib/live';
+import { CATEGORY_LABEL, CLASSIFICATION_LABEL, formatDateTime, formatTimeControl, resultMark, STATUS_LABEL, TERMINATION_LABEL } from '../lib/format';
+import { useResync, useTopic } from '../lib/live';
+import { pendingGamesChanged } from '../lib/pending';
 import { useApi } from '../lib/useApi';
 import type { Game, GameResult, Matchup, MoveResponse, Termination } from '../lib/types';
 
@@ -37,6 +38,7 @@ export default function MatchPage() {
   const { user } = useAuth();
   const { data: game, setData: setGame, error, loading, reload } = useApi<Game>(`/api/games/${id}`);
   useTopic<{ type: string; game: Game }>(`/topic/games/${id}`, (message) => message.type === 'game' && setGame(message.game));
+  useResync(() => void reload());
 
   if (error) return <ProblemScreen error={error} />;
   if (loading && !game) return <Loading label="Henter partiet" />;
@@ -50,7 +52,8 @@ export default function MatchPage() {
     <div className="flex flex-col gap-8">
       <MatchHeader game={game} />
       {game.status === 'SCHEDULED' && <Scheduled game={game} canAct={canAct} onChange={setGame} />}
-      {game.status === 'LIVE' && <Live game={game} canAct={canAct} engineAllowed={!isPlayer} onChange={setGame} onConflict={reload} />}
+      {game.status === 'LIVE' && <Live game={game} canAct={canAct} engineAllowed={!isPlayer} viewerIsBlack={game.black.id === user.id}
+        onChange={setGame} onConflict={reload} />}
       {game.status === 'PENDING' && <Pending game={game} userId={user.id} isAdmin={isAdmin} canAct={canAct} onChange={setGame} />}
       {(game.status === 'FINISHED' || game.status === 'PENDING' || game.status === 'REJECTED' || game.status === 'ABORTED' || game.status === 'ANNULLED') && game.plyCount > 0 && (
         <Recap game={game} canSave={canAct} />
@@ -70,7 +73,7 @@ function MatchHeader({ game }: { game: Game }) {
     <header>
       <div className="flex flex-wrap items-center gap-3 text-sm text-slate">
         {game.status === 'LIVE' ? <LiveDot /> : <span className="font-semibold">{STATUS_LABEL[game.status]}</span>}
-        <span>{CATEGORY_LABEL[game.category]}{game.timeControl ? ` ${game.timeControl}` : ''}</span>
+        <span>{CATEGORY_LABEL[game.category]}{game.timeControl ? ` ${formatTimeControl(game.timeControl)}` : ''}</span>
         {!game.rated && <span>Uratet</span>}
         {stage && <span className="font-semibold text-walnut">{stage}</span>}
         <span>{formatDateTime(game.playedAt)}</span>
@@ -181,9 +184,15 @@ function Scheduled({ game, canAct, onChange }: { game: Game; canAct: boolean; on
  * A game being played. Stockfish is for the people watching: the two players never see it while the
  * game is on, not even an admin who is playing, so nobody can get help mid-game.
  */
-function Live({ game, canAct, engineAllowed, onChange, onConflict }: { game: Game; canAct: boolean; engineAllowed: boolean; onChange: (g: Game) => void; onConflict: () => void }) {
+const WIN_ENDINGS: Termination[] = ['RESIGNATION', 'TIMEOUT'];
+// A flag against a lone king (or similar) is a draw, hence TIMEOUT among the draws.
+const DRAW_ENDINGS: Termination[] = ['AGREEMENT', 'THREEFOLD_REPETITION', 'FIFTY_MOVE_RULE', 'TIMEOUT'];
+
+function Live({ game, canAct, engineAllowed, viewerIsBlack, onChange, onConflict }: {
+  game: Game; canAct: boolean; engineAllowed: boolean; viewerIsBlack: boolean; onChange: (g: Game) => void; onConflict: () => void;
+}) {
   const fen = game.currentFen ?? START_FEN;
-  const [orientation, setOrientation] = useState<'white' | 'black'>('white');
+  const [orientation, setOrientation] = useState<'white' | 'black'>(viewerIsBlack ? 'black' : 'white');
   const [tab, setTab] = useState<'moves' | 'engine'>('moves');
   const engineOn = engineAllowed && tab === 'engine';
   const [promotion, setPromotion] = useState<{ from: string; to: string } | null>(null);
@@ -194,20 +203,43 @@ function Live({ game, canAct, engineAllowed, onChange, onConflict }: { game: Gam
   const captured = capturedPieces(fen);
   const last = game.moves.at(-1);
 
-  const send = useCallback(async (uci: string) => {
+  // One change at a time: a second drag while a move is on its way would carry the same expectedPly.
+  const sending = useRef(false);
+  const [busy, setBusy] = useState(false);
+
+  const change = useCallback(async (work: () => Promise<void>) => {
+    if (sending.current) return;
+    sending.current = true;
+    setBusy(true);
     setError(null);
     try {
-      await api.post<MoveResponse>(`/api/games/${game.id}/moves`, { move: uci, expectedPly: game.plyCount });
-      onChange(await api.get<Game>(`/api/games/${game.id}`));
+      await work();
     } catch (e) {
       const apiError = e as ApiError;
       setError(apiError);
       if (apiError.code === 'CHESS-GAME-005') onConflict();
+    } finally {
+      sending.current = false;
+      setBusy(false);
     }
-  }, [game.id, game.plyCount, onChange, onConflict]);
+  }, [onConflict]);
+
+  const send = useCallback((uci: string) => change(async () => {
+    await api.post<MoveResponse>(`/api/games/${game.id}/moves`, { move: uci, expectedPly: game.plyCount });
+    onChange(await api.get<Game>(`/api/games/${game.id}`));
+  }), [change, game.id, game.plyCount, onChange]);
+
+  const undo = () => change(async () => {
+    onChange(await api.post<Game>(`/api/games/${game.id}/moves/undo`, { expectedPly: game.plyCount }));
+  });
+
+  function pickResult(result: GameResult | '') {
+    setFinishResult(result);
+    setTermination(result === 'DRAW' ? 'AGREEMENT' : 'RESIGNATION');
+  }
 
   function onMove(from: string, to: string): boolean {
-    if (!canAct) return false;
+    if (!canAct || sending.current) return false;
     const chess = new Chess(fen);
     const piece = chess.get(from as Square);
     if (!piece || piece.color !== chess.turn()) return false;
@@ -231,8 +263,14 @@ function Live({ game, canAct, engineAllowed, onChange, onConflict }: { game: Gam
     }
   }
 
+  // A tournament game cannot be dropped: aborting it puts it back to "not played" with the moves and clock cleared.
+  const restartable = game.tournamentPairingId != null;
+
   async function abort() {
-    if (!window.confirm('Avbryte partiet? Det blir ikke registrert noe resultat.')) return;
+    const question = restartable
+      ? 'Starte partiet på nytt? Trekkene og klokken slettes, og partiet kan spilles igjen.'
+      : 'Avbryte partiet? Det blir ikke registrert noe resultat.';
+    if (!window.confirm(question)) return;
     try {
       onChange(await api.post<Game>(`/api/games/${game.id}/abort`, {}));
     } catch (e) {
@@ -267,6 +305,7 @@ function Live({ game, canAct, engineAllowed, onChange, onConflict }: { game: Gam
         )}
         <div className="mt-2 flex flex-wrap gap-2">
           <Button variant="quiet" onClick={() => setOrientation(orientation === 'white' ? 'black' : 'white')}>Snu brettet</Button>
+          {canAct && game.plyCount > 0 && <Button variant="quiet" disabled={busy} onClick={() => void undo()}>Angre siste trekk</Button>}
           {canAct && game.timeControl && (
             <Link to={`/matches/${game.id}/klokke`} className="inline-flex items-center rounded-md bg-spruce px-4 py-2 font-semibold text-snow hover:bg-spruce-2">
               Åpne sjakkur
@@ -287,21 +326,21 @@ function Live({ game, canAct, engineAllowed, onChange, onConflict }: { game: Gam
             <h2 className="text-lg font-extrabold text-spruce">Avslutt partiet</h2>
             <p className="text-sm text-slate">Sjakkmatt og patt avslutter partiet av seg selv. Bruk dette ved oppgivelse, tidstap eller enighet om remis.</p>
             <div className="grid gap-3 sm:grid-cols-2">
-              <SelectField label="Resultat" value={finishResult} onChange={(e) => setFinishResult(e.target.value as GameResult)}>
+              <SelectField label="Resultat" value={finishResult} onChange={(e) => pickResult(e.target.value as GameResult | '')}>
                 <option value="">Velg</option>
                 <option value="WHITE_WIN">Hvit vant</option>
                 <option value="DRAW">Remis</option>
                 <option value="BLACK_WIN">Svart vant</option>
               </SelectField>
               <SelectField label="Hvordan" value={termination} onChange={(e) => setTermination(e.target.value as Termination)}>
-                {(['RESIGNATION', 'TIMEOUT', 'AGREEMENT', 'THREEFOLD_REPETITION', 'FIFTY_MOVE_RULE'] as Termination[]).map((t) => (
+                {(finishResult === 'DRAW' ? DRAW_ENDINGS : WIN_ENDINGS).map((t) => (
                   <option key={t} value={t}>{TERMINATION_LABEL[t]}</option>
                 ))}
               </SelectField>
             </div>
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" disabled={!finishResult} onClick={finish}>Registrer resultat</Button>
-              <Button variant="danger" onClick={abort}>Avbryt partiet</Button>
+              <Button variant="danger" onClick={abort}>{restartable ? 'Start på nytt' : 'Avbryt partiet'}</Button>
             </div>
           </section>
         )}
@@ -331,9 +370,15 @@ function Pending({ game, userId, isAdmin, canAct, onChange }: { game: Game; user
 
   async function act(action: 'confirm' | 'reject') {
     setError(null);
-    const body = action === 'reject' ? { reason: window.prompt(reportedByMe ? 'Hvorfor trekker du resultatet? (valgfritt)' : 'Hva er feil med resultatet? (valgfritt)') ?? undefined } : {};
+    let body = {};
+    if (action === 'reject') {
+      const reason = window.prompt(reportedByMe ? 'Hvorfor trekker du resultatet? (valgfritt)' : 'Hva er feil med resultatet? (valgfritt)');
+      if (reason === null) return; // Cancel: keep the result as it is.
+      body = { reason: reason.trim() || undefined };
+    }
     try {
       onChange(await api.post<Game>(`/api/games/${game.id}/${action}`, body));
+      pendingGamesChanged();
     } catch (e) {
       setError(e as ApiError);
     }

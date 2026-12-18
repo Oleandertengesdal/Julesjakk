@@ -2,6 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../lib/auth';
 import type { Game } from '../lib/types';
+import { useResync } from '../lib/live';
+import { onPendingGamesChanged } from '../lib/pending';
 import { useApi } from '../lib/useApi';
 import { PlayerBadge } from './ui';
 
@@ -95,8 +97,12 @@ export function Layout() {
   const [menuOpen, setMenuOpen] = useState(false);
   const waiting = pending.data?.length;
   const isAdmin = user?.role === 'ADMIN';
+  const { reload: recount } = pending;
 
   useEffect(() => setMenuOpen(false), [location.pathname]);
+  // The count follows confirmations made on any page, and catches up after the phone was away.
+  useEffect(() => onPendingGamesChanged(() => void recount()), [recount]);
+  useResync(() => void recount());
 
   async function signOut() {
     setMenuOpen(false);

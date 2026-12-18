@@ -5,6 +5,22 @@ import { useEffect, useRef } from 'react';
  * topics a page subscribed to. Use with vi.mock('../lib/live', () => import('../test/liveMock')).
  */
 const listeners = new Map<string, Set<(body: unknown) => void>>();
+const resyncListeners = new Set<() => void>();
+
+export function useResync(onResync: () => void): void {
+  const handler = useRef(onResync);
+  handler.current = onResync;
+  useEffect(() => {
+    const listener = () => handler.current();
+    resyncListeners.add(listener);
+    return () => { resyncListeners.delete(listener); };
+  }, []);
+}
+
+/** As if the socket had reconnected or the page had come back into view. */
+export function resync(): void {
+  resyncListeners.forEach((listener) => listener());
+}
 
 export function useTopic<T>(topic: string | null, onMessage: (body: T) => void): void {
   const handler = useRef(onMessage);

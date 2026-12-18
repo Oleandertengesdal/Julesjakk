@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../lib/api';
 import { makeGame, SCHOLARS_MATE } from '../test/fixtures';
-import { analyse, cancel, evaluate, terminate } from '../test/engineMock';
+import { analyse, cancel, evaluate, fakeLines, terminate } from '../test/engineMock';
 import { useGameAnalysis } from './useGameAnalysis';
 import { useEngineLines } from './useEngineLines';
 import { useLiveEval } from './useLiveEval';
@@ -45,16 +45,26 @@ describe('useGameAnalysis', () => {
 
 describe('useLiveEval', () => {
   it('evaluates each new position only while switched on, and stops the engine after', async () => {
+    analyse.mockClear(); cancel.mockClear();
     const { result, rerender, unmount } = renderHook(({ fen, on }) => useLiveEval(fen, on, 10), { initialProps: { fen: SCHOLARS_MATE[0].fen, on: false } });
     expect(result.current).toBeNull();
-    expect(evaluate).not.toHaveBeenCalled();
+    expect(analyse).not.toHaveBeenCalled();
     rerender({ fen: SCHOLARS_MATE[0].fen, on: true });
-    await waitFor(() => expect(result.current?.best).toBe('e2e4'));
+    await waitFor(() => expect(result.current?.best).toBe(fakeLines(SCHOLARS_MATE[0].fen).lines[0].pv[0]));
     rerender({ fen: SCHOLARS_MATE[1].fen, on: true });
-    expect(evaluate).toHaveBeenLastCalledWith(SCHOLARS_MATE[1].fen, 10);
+    expect(analyse).toHaveBeenLastCalledWith(SCHOLARS_MATE[1].fen, { depth: 10, lines: 1 }, expect.any(Function));
     rerender({ fen: SCHOLARS_MATE[1].fen, on: false });
     expect(result.current).toBeNull();
     expect(terminate).toHaveBeenCalled();
+    unmount();
+  });
+
+  it('drops the search for a position that has already been left, so a busy screen does not fall behind', () => {
+    analyse.mockClear(); cancel.mockClear();
+    const { rerender, unmount } = renderHook(({ fen }) => useLiveEval(fen, true, 10), { initialProps: { fen: SCHOLARS_MATE[0].fen } });
+    rerender({ fen: SCHOLARS_MATE[1].fen });
+    rerender({ fen: SCHOLARS_MATE[2].fen });
+    expect(cancel).toHaveBeenCalledTimes(2);
     unmount();
   });
 });
@@ -74,6 +84,15 @@ describe('useEngineLines', () => {
     rerender({ fen: SCHOLARS_MATE[1].fen, on: false });
     expect(result.current).toBeNull();
     expect(terminate).toHaveBeenCalled();
+    unmount();
+  });
+
+  it('drops the search for a position that has already been left, so a busy screen does not fall behind', () => {
+    analyse.mockClear(); cancel.mockClear();
+    const { rerender, unmount } = renderHook(({ fen }) => useLiveEval(fen, true, 10), { initialProps: { fen: SCHOLARS_MATE[0].fen } });
+    rerender({ fen: SCHOLARS_MATE[1].fen });
+    rerender({ fen: SCHOLARS_MATE[2].fen });
+    expect(cancel).toHaveBeenCalledTimes(2);
     unmount();
   });
 });

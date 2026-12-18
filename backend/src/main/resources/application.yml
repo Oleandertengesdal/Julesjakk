@@ -68,14 +68,16 @@ sjakkportal:
     username: ${SJAKKPORTAL_ADMIN_USERNAME:}
     password: ${SJAKKPORTAL_ADMIN_PASSWORD:}
   keep-awake:
-    # Christmas 2026: the server stays awake 07:30–22:00 Oslo time from 20 December to 12 January, so nobody
-    # waits for Render's free server to start. Render sets RENDER_EXTERNAL_URL; elsewhere this is off.
-    # See KeepAwakePinger and docs/DEPLOYMENT.md.
+    # Christmas 2026: from 20 December to 1 January the server is awake 10:00–20:00 Oslo time, so nobody waits
+    # for Render's free server to start, and no longer, since Render's free hours are shared with other
+    # projects. It pings itself from 10:00 (GitHub wakes it then) with the last ping before 19:45, and Render
+    # puts it to sleep 15 minutes after that: at most 10 hours a day. Render sets RENDER_EXTERNAL_URL;
+    # elsewhere this is off. See KeepAwakePinger and docs/DEPLOYMENT.md.
     url: ${SJAKKPORTAL_KEEP_AWAKE_URL:${RENDER_EXTERNAL_URL:}}
     from: ${SJAKKPORTAL_KEEP_AWAKE_FROM:2026-12-20}
-    until: ${SJAKKPORTAL_KEEP_AWAKE_UNTIL:2027-01-12}
-    daily-from: "07:30"
-    daily-until: "22:00"
+    until: ${SJAKKPORTAL_KEEP_AWAKE_UNTIL:2027-01-01}
+    daily-from: "10:00"
+    daily-until: "19:45"
     zone: Europe/Oslo
     interval: 10m
   client-ip:

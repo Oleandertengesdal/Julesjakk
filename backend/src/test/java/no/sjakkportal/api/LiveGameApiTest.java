@@ -251,4 +251,75 @@ class LiveGameApiTest extends ApiIntegrationTest {
     void movesOnAnUnknownGameAreNotFound() throws Exception {
         assertThat(body(move(kariToken, 424242, "e4", 0)).get("code").asText()).isEqualTo(ErrorCode.GAME_NOT_FOUND.code());
     }
+
+    // ------------------------------------------------------------------------------------------
+    // Taking back a mis-entered move
+    // ------------------------------------------------------------------------------------------
+
+    private MvcResult undo(String token, long game, int expectedPly) throws Exception {
+        return mvc.perform(as(jsonPost("/api/games/" + game + "/moves/undo", Map.of("expectedPly", expectedPly)), token)).andReturn();
+    }
+
+    @Test
+    void aMisEnteredMoveCanBeTakenBackAndTheRightOneEntered() throws Exception {
+        long game = startLive();
+        move(kariToken, game, "e4", 0);
+        move(olaToken, game, "e6", 1);
+
+        MvcResult undone = undo(olaToken, game, 2);
+        assertThat(undone.getResponse().getStatus()).as(undone.getResponse().getContentAsString()).isEqualTo(200);
+        assertThat(body(undone).get("plyCount").asInt()).isEqualTo(1);
+        assertThat(body(undone).get("currentFen").asText())
+                .isEqualTo(jdbc.queryForObject("SELECT fen_after FROM game_move WHERE game_id = ? AND ply = 1", String.class, game))
+                .startsWith("rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b");
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM game_move WHERE game_id = ?", Integer.class, game)).isEqualTo(1);
+
+        assertThat(move(olaToken, game, "e5", 1).getResponse().getStatus()).isEqualTo(200);
+        assertThat(body(mvc.perform(as(get("/api/games/" + game), perToken)).andReturn()).at("/moves/1/san").asText()).isEqualTo("e5");
+    }
+
+    @Test
+    void undoIsRefusedForAStaleBoardAnEmptyBoardOutsidersAndFinishedGames() throws Exception {
+        long game = startLive();
+        assertThat(body(undo(kariToken, game, 0)).get("code").asText()).isEqualTo(ErrorCode.GAME_INVALID_STATE.code());
+        move(kariToken, game, "e4", 0);
+        assertThat(body(undo(kariToken, game, 0)).get("code").asText()).isEqualTo(ErrorCode.GAME_CONCURRENT_UPDATE.code());
+        assertThat(body(undo(perToken, game, 1)).get("code").asText()).isEqualTo(ErrorCode.GAME_NOT_PARTICIPANT.code());
+        assertThat(undo(adminToken, game, 1).getResponse().getStatus()).isEqualTo(200);
+
+        move(kariToken, game, "e4", 0);
+        finish(olaToken, game, "WHITE_WIN", "RESIGNATION");
+        assertThat(body(undo(kariToken, game, 1)).get("code").asText()).isEqualTo(ErrorCode.GAME_INVALID_STATE.code());
+    }
+
+    // ------------------------------------------------------------------------------------------
+    // Losing on time
+    // ------------------------------------------------------------------------------------------
+
+    /** Puts a live game in a given position, as if the moves leading there had been entered. */
+    private void position(long game, String fen) {
+        jdbc.update("UPDATE game SET initial_fen = ?, current_fen = ? WHERE id = ?", fen, fen, game);
+    }
+
+    @Test
+    void runningOutOfTimeAgainstABareKingIsADraw() throws Exception {
+        long game = startLive();
+        // White has only the king; Black (queen) lets the clock run out.
+        position(game, "q3k3/8/8/8/8/8/8/4K3 b - - 0 1");
+        MvcResult r = finish(kariToken, game, "WHITE_WIN", "TIMEOUT");
+        assertThat(r.getResponse().getStatus()).as(r.getResponse().getContentAsString()).isEqualTo(200);
+        assertThat(body(r).get("result").asText()).isEqualTo("DRAW");
+        assertThat(body(r).get("termination").asText()).isEqualTo("TIMEOUT");
+    }
+
+    @Test
+    void runningOutOfTimeIsALossWhenTheOpponentCanStillMate() throws Exception {
+        long game = startLive();
+        // A lone pawn can still promote and mate.
+        position(game, "4k3/8/8/8/8/8/4P3/4K3 b - - 0 1");
+        assertThat(body(finish(kariToken, game, "WHITE_WIN", "TIMEOUT")).get("result").asText()).isEqualTo("WHITE_WIN");
+
+        long other = startLive();
+        assertThat(body(finish(kariToken, other, "BLACK_WIN", "TIMEOUT")).get("result").asText()).isEqualTo("BLACK_WIN");
+    }
 }

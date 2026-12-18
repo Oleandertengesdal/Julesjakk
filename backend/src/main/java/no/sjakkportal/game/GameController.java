@@ -150,6 +150,15 @@ public class GameController {
         return gameService.move(user, id, body.move(), body.expectedPly());
     }
 
+    record UndoRequest(@NotNull @jakarta.validation.constraints.Min(0) Integer expectedPly) {
+    }
+
+    /** Takes back the last move entered, when the board in the app no longer matches the real one. */
+    @PostMapping("/api/games/{id}/moves/undo")
+    GameView undoMove(@PathVariable long id, @Valid @RequestBody UndoRequest body, @AuthenticationPrincipal CurrentUser user) {
+        return gameService.undoMove(user, id, body.expectedPly());
+    }
+
     @PostMapping("/api/games/{id}/finish")
     GameView finish(@PathVariable long id, @Valid @RequestBody FinishRequest body, @AuthenticationPrincipal CurrentUser user) {
         return gameService.finish(user, id, body.result(), body.termination());
@@ -181,13 +190,15 @@ public class GameController {
     record ClockRequest(@NotNull @jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(86_400_000) Long whiteMs,
                         @NotNull @jakarta.validation.constraints.Min(0) @jakarta.validation.constraints.Max(86_400_000) Long blackMs,
                         ChessClockService.Side running,
-                        @NotNull @jakarta.validation.constraints.Min(0) Integer sequence) {
+                        @NotNull @jakarta.validation.constraints.Min(0) Integer sequence,
+                        ChessClockService.Side paused) {
     }
 
     /** The phone running the chess clock reports its state; not rate-limited like submissions, it is pressed every move. */
     @PutMapping("/api/games/{id}/clock")
     GameView.Clock clock(@PathVariable long id, @Valid @RequestBody ClockRequest body, @AuthenticationPrincipal CurrentUser user) {
-        return clockService.update(user, id, new ChessClockService.Snapshot(body.whiteMs(), body.blackMs(), body.running(), body.sequence()));
+        return clockService.update(user, id, new ChessClockService.Snapshot(body.whiteMs(), body.blackMs(), body.running(), body.sequence(),
+                body.paused()));
     }
 
     record CorrectRequest(@NotNull GameResult result, Termination termination, @Size(max = 10_000) String reason) {

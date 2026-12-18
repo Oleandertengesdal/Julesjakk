@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Link } from 'react-router';
 import { api, ApiError } from '../lib/api';
+import { pendingGamesChanged } from '../lib/pending';
 import { CATEGORY_LABEL, formatDateTime, resultMark } from '../lib/format';
 import type { Game } from '../lib/types';
 import { Button, ErrorNotice } from './ui';
@@ -13,13 +14,15 @@ export function PendingGames({ games, onChange, showReporter = false }: { games:
   async function act(game: Game, action: 'confirm' | 'reject') {
     let body: object = {};
     if (action === 'reject') {
-      const reason = window.prompt('Hva er feil med resultatet? (valgfritt)') ?? undefined;
-      body = { reason };
+      const reason = window.prompt('Hva er feil med resultatet? (valgfritt)');
+      if (reason === null) return; // Cancel: keep the result as it is.
+      body = { reason: reason.trim() || undefined };
     }
     setBusy(game.id);
     setError(null);
     try {
       await api.post(`/api/games/${game.id}/${action}`, body);
+      pendingGamesChanged();
       onChange();
     } catch (e) {
       setError(e as ApiError);

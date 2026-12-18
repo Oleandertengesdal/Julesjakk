@@ -10,7 +10,9 @@ type Listener = (body: unknown) => void;
 
 const listeners = new Map<string, Set<Listener>>();
 const subscriptions = new Map<string, StompSubscription>();
+const resyncListeners = new Set<() => void>();
 let client: Client | null = null;
+let connectedBefore = false;
 
 /**
  * Where the STOMP socket connects. VITE_WS_URL wins: in production the API is proxied through the
@@ -42,6 +44,9 @@ function ensureClient(): Client {
     onConnect: () => {
       subscriptions.clear();
       for (const topic of listeners.keys()) subscribe(topic);
+      // Whatever was broadcast while the socket was down is lost: pages fetch their state again.
+      if (connectedBefore) resyncListeners.forEach((listener) => listener());
+      connectedBefore = true;
     },
     onStompError: () => {
       // Usually an expired token: drop it so the next attempt refreshes first.
@@ -87,4 +92,26 @@ export function useTopic<T>(topic: string | null, onMessage: (body: T) => void):
       }
     };
   }, [topic]);
+}
+
+/**
+ * Calls {@code onResync} when the page may have missed updates: after the socket reconnects (a server
+ * restart, a Wi-Fi blip) and when the page comes back into view (a phone unlocked, a tab switched to).
+ */
+export function useResync(onResync: () => void): void {
+  const handler = useRef(onResync);
+  handler.current = onResync;
+
+  useEffect(() => {
+    const listener = () => handler.current();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') listener();
+    };
+    resyncListeners.add(listener);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      resyncListeners.delete(listener);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, []);
 }

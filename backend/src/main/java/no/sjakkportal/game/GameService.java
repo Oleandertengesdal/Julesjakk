@@ -90,6 +90,9 @@ public class GameService {
             stopClock(game.id);
         }
         events.publishEvent(new GameChangedEvent(game.id));
+        if (game.tournamentPairingId != null) {
+            events.publishEvent(new TournamentGameChangedEvent(game.tournamentPairingId));
+        }
     }
 
     // ------------------------------------------------------------------------------------------
@@ -265,16 +268,31 @@ public class GameService {
         game.rejectionReason = Sanitizer.plainText(reason, 300);
         if (isScheduledTournamentGame(game)) {
             // A disputed tournament game still has to be played out: it goes back to waiting for a result.
-            game.status = GameStatus.SCHEDULED;
-            game.result = null;
-            game.termination = null;
-            game.registeredBy = null;
-            game.finishedAt = null;
+            resetToScheduled(game);
         } else {
             game.status = GameStatus.REJECTED;
         }
         changed(game);
         return view(game);
+    }
+
+    /**
+     * Puts a tournament game back to "not played": no result, no moves, no clock, so it can be
+     * started again from the initial position or have its result reported.
+     */
+    private void resetToScheduled(Game game) {
+        jdbc.sql("DELETE FROM game_move WHERE game_id = ?").param(game.id).update();
+        jdbc.sql("DELETE FROM game_clock WHERE game_id = ?").param(game.id).update();
+        game.status = GameStatus.SCHEDULED;
+        game.result = null;
+        game.termination = null;
+        game.registeredBy = null;
+        game.confirmedBy = null;
+        game.finishedAt = null;
+        game.plyCount = 0;
+        game.pgn = null;
+        game.initialFen = null;
+        game.currentFen = null;
     }
 
     /** Games created by a tournament schedule (not arena games, which players register ad hoc). */
@@ -350,6 +368,8 @@ public class GameService {
         if (game.status != GameStatus.SCHEDULED) {
             throw new ChessException(ErrorCode.GAME_INVALID_STATE);
         }
+        // Anything left from an earlier attempt (moves, clock) is gone: the game starts from the beginning.
+        resetToScheduled(game);
         game.status = GameStatus.LIVE;
         game.initialFen = ChessRules.START_FEN;
         game.currentFen = ChessRules.START_FEN;
@@ -445,7 +465,46 @@ public class GameService {
                         "Stillingen på brettet stemmer ikke med resultatet du har oppgitt.");
             }
         }
-        finishLive(game, actor, result, termination == null ? Termination.UNKNOWN : termination);
+        GameResult recorded = result;
+        if (termination == Termination.TIMEOUT && result != GameResult.DRAW && onlyKingLeft(game.currentFen, result == GameResult.WHITE_WIN)) {
+            // FIDE 6.9: a flag is a draw when the opponent cannot possibly checkmate.
+            recorded = GameResult.DRAW;
+        }
+        finishLive(game, actor, recorded, termination == null ? Termination.UNKNOWN : termination);
+        changed(game);
+        return view(game);
+    }
+
+    /** Whether the given side has nothing but its king in {@code fen}; false when the position is unknown. */
+    static boolean onlyKingLeft(String fen, boolean white) {
+        if (fen == null || fen.isBlank()) {
+            return false;
+        }
+        String board = fen.strip().split("\\s+")[0];
+        for (char c : board.toCharArray()) {
+            if (Character.isLetter(c) && Character.isUpperCase(c) == white && Character.toUpperCase(c) != 'K') {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /** Takes back the last move of a live game, for a move entered by mistake. */
+    @Transactional
+    public GameView undoMove(CurrentUser actor, long gameId, int expectedPly) {
+        Game game = lockForChange(actor, gameId);
+        if (game.status != GameStatus.LIVE || game.plyCount == 0) {
+            throw new ChessException(ErrorCode.GAME_INVALID_STATE);
+        }
+        if (expectedPly != game.plyCount) {
+            throw new ChessException(ErrorCode.GAME_CONCURRENT_UPDATE);
+        }
+        int last = game.plyCount;
+        jdbc.sql("DELETE FROM game_move WHERE game_id = ? AND ply = ?").params(gameId, last).update();
+        game.plyCount = last - 1;
+        game.currentFen = game.plyCount == 0 ? game.initialFen
+                : jdbc.sql("SELECT fen_after FROM game_move WHERE game_id = ? AND ply = ?").params(gameId, game.plyCount)
+                        .query(String.class).single();
         changed(game);
         return view(game);
     }
@@ -453,10 +512,16 @@ public class GameService {
     @Transactional
     public GameView abort(CurrentUser actor, long gameId) {
         Game game = lockForChange(actor, gameId);
-        if (game.status != GameStatus.LIVE && game.status != GameStatus.SCHEDULED) {
+        // A scheduled tournament game cannot be thrown away: its pairing needs a result. Only a game
+        // being entered can be aborted, and a tournament game then starts over instead.
+        if (game.status != GameStatus.LIVE) {
             throw new ChessException(ErrorCode.GAME_INVALID_STATE);
         }
-        game.status = GameStatus.ABORTED;
+        if (isScheduledTournamentGame(game)) {
+            resetToScheduled(game);
+        } else {
+            game.status = GameStatus.ABORTED;
+        }
         changed(game);
         return view(game);
     }
@@ -663,16 +728,17 @@ public class GameService {
                                 THEN greatest(0, white_ms - (extract(epoch FROM now() - updated_at) * 1000)::int) ELSE white_ms END,
                             black_ms = CASE WHEN running = 'BLACK'
                                 THEN greatest(0, black_ms - (extract(epoch FROM now() - updated_at) * 1000)::int) ELSE black_ms END,
-                            running = NULL, updated_at = now()
-                        WHERE game_id = ? AND running IS NOT NULL""").param(gameId).update();
+                            running = NULL, paused = NULL, updated_at = now()
+                        WHERE game_id = ? AND (running IS NOT NULL OR paused IS NOT NULL)""").param(gameId).update();
     }
 
     private GameView.Clock clock(long gameId) {
         return jdbc.sql("""
-                        SELECT initial_ms, increment_ms, white_ms, black_ms, running, sequence, updated_at, now() AS server_now
+                        SELECT initial_ms, COALESCE(black_initial_ms, initial_ms), increment_ms, white_ms, black_ms, running, paused,
+                            sequence, updated_at, clock_timestamp() AS server_now
                         FROM game_clock WHERE game_id = ?""").param(gameId)
-                .query((rs, row) -> new GameView.Clock(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getString(5),
-                        rs.getInt(6), rs.getTimestamp(7).toInstant(), java.time.Instant.now()))
+                .query((rs, row) -> new GameView.Clock(rs.getLong(1), rs.getLong(2), rs.getLong(3), rs.getLong(4), rs.getLong(5),
+                        rs.getString(6), rs.getString(7), rs.getInt(8), rs.getTimestamp(9).toInstant(), rs.getTimestamp(10).toInstant()))
                 .optional().orElse(null);
     }
 }

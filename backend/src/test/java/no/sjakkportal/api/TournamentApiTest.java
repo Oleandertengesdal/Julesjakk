@@ -341,6 +341,86 @@ class TournamentApiTest extends ApiIntegrationTest {
             assertThat(report(token(nameOf(black(game))), gameId, "BLACK_WIN").getResponse().getStatus()).isEqualTo(200);
         }
 
+        /** Starts move entry of a scheduled game, plays 1.e4 and runs the clock, as at the board. */
+        private long startedWithAMoveAndAClock(long tournament) throws Exception {
+            JsonNode game = openGames(tournament).get(0);
+            long gameId = game.get("id").asLong();
+            String whiteT = token(nameOf(white(game)));
+            assertThat(post(whiteT, "/api/games/" + gameId + "/start", Map.of()).getResponse().getStatus()).isEqualTo(200);
+            assertThat(post(whiteT, "/api/games/" + gameId + "/moves", Map.of("move", "e4", "expectedPly", 0)).getResponse().getStatus())
+                    .isEqualTo(200);
+            mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put("/api/games/" + gameId + "/clock")
+                    .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content("{\"whiteMs\":890000,\"blackMs\":900000,\"running\":\"BLACK\",\"sequence\":2}"), whiteT)).andReturn();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM game_clock WHERE game_id = ?", Integer.class, gameId)).isEqualTo(1);
+            return gameId;
+        }
+
+        private void assertFreshlyScheduled(long gameId) {
+            assertThat(jdbc.queryForObject("SELECT status FROM game WHERE id = ?", String.class, gameId)).isEqualTo("SCHEDULED");
+            assertThat(jdbc.queryForObject("SELECT ply_count FROM game WHERE id = ?", Integer.class, gameId)).isZero();
+            assertThat(jdbc.queryForObject("SELECT pgn IS NULL AND current_fen IS NULL FROM game WHERE id = ?", Boolean.class, gameId))
+                    .isTrue();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM game_move WHERE game_id = ?", Integer.class, gameId)).isZero();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM game_clock WHERE game_id = ?", Integer.class, gameId)).isZero();
+        }
+
+        @Test
+        void abortingAStartedTournamentGameStartsItOverInsteadOfLeavingThePairingStuck() throws Exception {
+            long tournament = started(tournament("ROUND_ROBIN"), "anne", "bjorn");
+            long gameId = startedWithAMoveAndAClock(tournament);
+            String player = token(nameOf(white(openOrLive(tournament))));
+
+            MvcResult aborted = post(player, "/api/games/" + gameId + "/abort", Map.of());
+            assertThat(aborted.getResponse().getStatus()).as(aborted.getResponse().getContentAsString()).isEqualTo(200);
+            assertFreshlyScheduled(gameId);
+
+            // The game can be played again from the start, and its result completes the tournament.
+            assertThat(post(player, "/api/games/" + gameId + "/start", Map.of()).getResponse().getStatus()).isEqualTo(200);
+            assertThat(post(player, "/api/games/" + gameId + "/moves", Map.of("move", "d4", "expectedPly", 0)).getResponse().getStatus())
+                    .isEqualTo(200);
+            adminReportLive(gameId);
+            assertThat(detail(tournament).get("status").asText()).isEqualTo("FINISHED");
+        }
+
+        @Test
+        void aRejectedLiveTournamentGameIsReplayedFromTheStartWithANewClock() throws Exception {
+            long tournament = started(tournament("ROUND_ROBIN"), "anne", "bjorn");
+            long gameId = startedWithAMoveAndAClock(tournament);
+            JsonNode game = openOrLive(tournament);
+            MvcResult finished = post(token(nameOf(white(game))), "/api/games/" + gameId + "/finish",
+                    Map.of("result", "WHITE_WIN", "termination", "RESIGNATION"));
+            assertThat(finished.getResponse().getStatus()).as(finished.getResponse().getContentAsString()).isEqualTo(200);
+            assertThat(post(token(nameOf(black(game))), "/api/games/" + gameId + "/reject", Map.of("reason", "Jeg ga ikke opp"))
+                    .getResponse().getStatus()).isEqualTo(200);
+            assertFreshlyScheduled(gameId);
+
+            String whiteT = token(nameOf(white(game)));
+            assertThat(post(whiteT, "/api/games/" + gameId + "/start", Map.of()).getResponse().getStatus()).isEqualTo(200);
+            MvcResult first = post(whiteT, "/api/games/" + gameId + "/moves", Map.of("move", "e4", "expectedPly", 0));
+            assertThat(first.getResponse().getStatus()).as(first.getResponse().getContentAsString()).isEqualTo(200);
+        }
+
+        @Test
+        void abortingAnUnstartedTournamentGameIsRefused() throws Exception {
+            long tournament = started(tournament("ROUND_ROBIN"), "anne", "bjorn");
+            JsonNode game = openGames(tournament).get(0);
+            MvcResult r = post(token(nameOf(white(game))), "/api/games/" + game.get("id").asLong() + "/abort", Map.of());
+            assertThat(body(r).get("code").asText()).isEqualTo(ErrorCode.GAME_INVALID_STATE.code());
+            assertThat(jdbc.queryForObject("SELECT status FROM game WHERE id = ?", String.class, game.get("id").asLong()))
+                    .isEqualTo("SCHEDULED");
+        }
+
+        /** The tournament's first game, whatever its state. */
+        private JsonNode openOrLive(long tournament) throws Exception {
+            return detail(tournament).get("rounds").get(0).get("pairings").get(0).get("currentGame");
+        }
+
+        private void adminReportLive(long gameId) throws Exception {
+            MvcResult r = post(adminToken, "/api/games/" + gameId + "/finish", Map.of("result", "WHITE_WIN", "termination", "RESIGNATION"));
+            assertThat(r.getResponse().getStatus()).as(r.getResponse().getContentAsString()).isEqualTo(200);
+        }
+
         @Test
         void outsidersCannotReportAndResultsCannotBeReportedTwice() throws Exception {
             long tournament = started(tournament("ROUND_ROBIN"), "anne", "bjorn", "cecilie", "dag");
@@ -422,6 +502,38 @@ class TournamentApiTest extends ApiIntegrationTest {
             }
             assertThat(detail(tournament).get("status").asText()).isEqualTo("FINISHED");
             assertThat(detail(tournament).get("rounds")).hasSize(2);
+        }
+
+        @Test
+        void whenNoRoundWithoutRematchesIsLeftTheTournamentEndsInsteadOfFreezing() throws Exception {
+            // Six players, all draws: after three rounds the players who have not met form two
+            // triangles, so a fourth round cannot be paired.
+            Map<String, Object> config = tournament("SWISS");
+            config.put("rounds", 4);
+            long tournament = started(config, "anne", "bjorn", "cecilie", "dag", "eva", "frode");
+            for (int round = 1; round <= 3; round++) {
+                for (JsonNode game : openGames(tournament)) {
+                    adminReport(game.get("id").asLong(), "DRAW");
+                }
+            }
+            JsonNode done = detail(tournament);
+            assertThat(done.get("status").asText()).isEqualTo("FINISHED");
+            assertThat(done.get("rounds")).hasSize(3);
+            assertThat(done.get("totalRounds").asInt()).isEqualTo(3);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM game WHERE status = 'FINISHED'", Integer.class)).isEqualTo(9);
+        }
+
+        @Test
+        void moreRoundsThanThereAreOpponentsIsRefusedAtTheStart() throws Exception {
+            Map<String, Object> config = tournament("SWISS");
+            config.put("rounds", 4);
+            long tournament = create(config);
+            for (String player : new String[] {"anne", "bjorn", "cecilie", "dag"}) {
+                post(adminToken, "/api/tournaments/" + tournament + "/participants", Map.of("userId", id(player)));
+            }
+            MvcResult start = post(adminToken, "/api/tournaments/" + tournament + "/start", Map.of());
+            assertThat(body(start).get("code").asText()).isEqualTo(ErrorCode.TOURNAMENT_INVALID_CONFIG.code());
+            assertThat(detail(tournament).get("status").asText()).isEqualTo("DRAFT");
         }
     }
 
@@ -524,7 +636,22 @@ class TournamentApiTest extends ApiIntegrationTest {
             adminReport(openGames(tournament).get(0).get("id").asLong(), "DRAW");
             JsonNode armageddon = openGames(tournament).get(0);
             assertThat(armageddon.get("stage").asText()).isEqualTo("ARMAGEDDON");
-            adminReport(armageddon.get("id").asLong(), "WHITE_WIN");
+            long armageddonId = armageddon.get("id").asLong();
+            // White has more time to make up for Black's draw odds: 5 minutes against 4.
+            assertThat(jdbc.queryForObject("SELECT time_control FROM game WHERE id = ?", String.class, armageddonId)).isEqualTo("5/4");
+
+            // The phone clock works for it, starting from 5:00 and 4:00.
+            String whiteT = token(nameOf(white(armageddon)));
+            assertThat(post(whiteT, "/api/games/" + armageddonId + "/start", Map.of()).getResponse().getStatus()).isEqualTo(200);
+            MvcResult clock = mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                    .put("/api/games/" + armageddonId + "/clock").contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+                    .content("{\"whiteMs\":300000,\"blackMs\":240000,\"running\":\"WHITE\",\"sequence\":1}"), whiteT)).andReturn();
+            assertThat(clock.getResponse().getStatus()).as(clock.getResponse().getContentAsString()).isEqualTo(200);
+            assertThat(body(clock).get("initialMs").asLong()).isEqualTo(300_000);
+            assertThat(body(clock).get("blackInitialMs").asLong()).isEqualTo(240_000);
+            MvcResult won = post(adminToken, "/api/games/" + armageddonId + "/finish", Map.of("result", "WHITE_WIN", "termination",
+                    "RESIGNATION"));
+            assertThat(won.getResponse().getStatus()).as(won.getResponse().getContentAsString()).isEqualTo(200);
             assertThat(detail(tournament).at("/champion/id").asLong()).isEqualTo(white(armageddon));
         }
 

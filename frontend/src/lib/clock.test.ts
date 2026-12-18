@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkFlag, formatClock, fromServer, newClock, pause, press, remainingFromView, resume, snapshot, start, timeLeft } from './clock';
+import { checkFlag, formatClock, fromServer, needsSide, newClock, pause, press, remainingFromView, restore, resume, resync, snapshot, start, timeLeft } from './clock';
 
 const FIVE_MIN = 300_000;
 
@@ -78,7 +78,7 @@ describe('a chess clock', () => {
 
   it('turns its state into a snapshot with the running time counted up to now', () => {
     const c = press(start(newClock(FIVE_MIN, 2000), 0), 'WHITE', 4000);
-    expect(snapshot(c, 9000)).toEqual({ whiteMs: FIVE_MIN - 4000 + 2000, blackMs: FIVE_MIN - 5000, running: 'BLACK', sequence: 2 });
+    expect(snapshot(c, 9000)).toEqual({ whiteMs: FIVE_MIN - 4000 + 2000, blackMs: FIVE_MIN - 5000, running: 'BLACK', paused: null, sequence: 2 });
   });
 
   it('picks up where the server says it was, minus the time since', () => {
@@ -91,11 +91,48 @@ describe('a chess clock', () => {
     expect(c.started).toBe(true);
   });
 
+  it('sends whose clock was running when it was paused', () => {
+    const c = pause(start(newClock(FIVE_MIN, 0), 0), 10_000);
+    expect(snapshot(c, 20_000)).toEqual({ whiteMs: FIVE_MIN - 10_000, blackMs: FIVE_MIN, running: null, paused: 'WHITE', sequence: 2 });
+  });
+
   it('resumes a paused server clock as paused, with the side that was thinking', () => {
-    const c = fromServer({ initialMs: FIVE_MIN, incrementMs: 0, whiteMs: 100_000, blackMs: FIVE_MIN, running: null, sequence: 3,
-      updatedAt: '2026-12-24T18:00:00.000Z', serverNow: '2026-12-24T18:00:00.000Z' }, 0);
+    let c = fromServer({ initialMs: FIVE_MIN, incrementMs: 0, whiteMs: 100_000, blackMs: FIVE_MIN, running: null, paused: 'WHITE', sequence: 3,
+      updatedAt: '2026-12-24T18:00:00.000Z', serverNow: '2026-12-24T18:05:00.000Z' }, 0);
     expect(c.running).toBeNull();
+    expect(c.paused).toBe('WHITE');
     expect(c.started).toBe(true);
+    expect(timeLeft(c, 'WHITE', 60_000)).toBe(100_000);
+    c = resume(c, 60_000);
+    expect(c.running).toBe('WHITE');
+    expect(c.sequence).toBe(4);
+    expect(timeLeft(c, 'WHITE', 70_000)).toBe(90_000);
+  });
+
+  it('lets either player carry on a stopped server clock that does not say who was thinking (saved by an older version)', () => {
+    const stopped = fromServer({ initialMs: FIVE_MIN, incrementMs: 0, whiteMs: 100_000, blackMs: 200_000, running: null, sequence: 3,
+      updatedAt: '2026-12-24T18:00:00.000Z', serverNow: '2026-12-24T18:00:00.000Z' }, 0);
+    expect(needsSide(stopped)).toBe(true);
+    // The player who just moved presses their own side, as at the start: the other clock starts, without an increment.
+    const c = press(stopped, 'WHITE', 1000);
+    expect(c.running).toBe('BLACK');
+    expect(timeLeft(c, 'WHITE', 5000)).toBe(100_000);
+    expect(timeLeft(c, 'BLACK', 5000)).toBe(196_000);
+    expect(c.sequence).toBe(4);
+    expect(needsSide(c)).toBe(false);
+  });
+
+  it('a clock paused here can only be carried on with the resume button', () => {
+    const c = pause(start(newClock(FIVE_MIN, 0), 0), 10_000);
+    expect(needsSide(c)).toBe(false);
+    expect(press(c, 'BLACK', 11_000)).toBe(c);
+  });
+
+  it('counts a new sync without changing the time, so a late copy of an earlier send is refused', () => {
+    const c = start(newClock(FIVE_MIN, 0), 0);
+    const bumped = resync(c);
+    expect(bumped.sequence).toBe(c.sequence + 1);
+    expect(timeLeft(bumped, 'WHITE', 4000)).toBe(timeLeft(c, 'WHITE', 4000));
   });
 });
 
@@ -123,5 +160,41 @@ describe('formatClock', () => {
     [19_950, '19.9'], [9_040, '9.0'], [0, '0.0'], [-500, '0.0'],
   ])('shows %i ms as %s', (ms, text) => {
     expect(formatClock(ms)).toBe(text);
+  });
+});
+
+describe('restoring a clock after a reload', () => {
+  const server = { initialMs: FIVE_MIN, incrementMs: 0, whiteMs: 200_000, blackMs: 250_000, running: 'BLACK' as const, paused: null, sequence: 5,
+    updatedAt: '2026-12-24T18:00:00.000Z', serverNow: '2026-12-24T18:00:00.000Z' };
+
+  it('keeps the phone\'s own copy when it has presses the server never got', () => {
+    const local = { ...newClock(FIVE_MIN, 0), whiteMs: 180_000, blackMs: 250_000, running: 'WHITE' as const, since: 1000, started: true, sequence: 7 };
+    const c = restore(local, server, 3000);
+    expect(c.sequence).toBe(7);
+    expect(timeLeft(c, 'WHITE', 3000)).toBe(178_000);
+  });
+
+  it('uses the server when it is as new or newer (another phone ran the clock)', () => {
+    const local = { ...newClock(FIVE_MIN, 0), running: 'WHITE' as const, since: 0, started: true, sequence: 5 };
+    expect(restore(local, server, 3000).running).toBe('BLACK');
+  });
+
+  it('uses whichever exists, or a fresh clock', () => {
+    expect(restore(null, server, 0).sequence).toBe(5);
+    const local = { ...newClock(FIVE_MIN, 0), sequence: 2, started: true, running: 'WHITE' as const, since: 0 };
+    expect(restore(local, undefined, 0).sequence).toBe(2);
+    expect(restore(null, undefined, 0, [FIVE_MIN, 2000])).toEqual(newClock(FIVE_MIN, 2000));
+  });
+
+  it('ignores a saved copy that does not look like a clock', () => {
+    expect(restore({ nonsense: true } as never, server, 0).sequence).toBe(5);
+  });
+});
+
+describe('unequal starting times', () => {
+  it('starts each side from its own time', () => {
+    const c = newClock(300_000, 0, 240_000);
+    expect([c.whiteMs, c.blackMs]).toEqual([300_000, 240_000]);
+    expect(newClock(300_000, 2000).blackMs).toBe(300_000);
   });
 });

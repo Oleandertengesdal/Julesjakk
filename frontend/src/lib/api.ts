@@ -51,6 +51,15 @@ export interface SessionResponse<U> {
 }
 
 const REFRESHABLE = 'CHESS-AUTH-002';
+/** Answers to a refresh that mean the session is really over; anything else may pass. */
+const SESSION_OVER = new Set(['CHESS-AUTH-005', 'CHESS-AUTH-006']);
+
+export interface RequestOptions {
+  /** false: fail at once rather than wait for a sleeping server (the caller retries by itself). */
+  wait?: boolean;
+  /** Give up on a request that has had no answer after this long. */
+  timeoutMs?: number;
+}
 
 export class ApiClient {
   private accessToken: string | null = null;
@@ -104,18 +113,25 @@ export class ApiClient {
     return this.request<T>('POST', path, body, headers);
   }
 
-  put<T>(path: string, body?: unknown): Promise<T> {
-    return this.request<T>('PUT', path, body);
+  put<T>(path: string, body?: unknown, options: RequestOptions = {}): Promise<T> {
+    return this.request<T>('PUT', path, body, undefined, false, options.wait === false, options.timeoutMs);
   }
 
   delete<T>(path: string): Promise<T> {
     return this.request<T>('DELETE', path);
   }
 
-  /** Restores a session from the refresh cookie (on page load). */
+  /**
+   * Restores a session from the refresh cookie (on page load). The refresh token is rotated on every
+   * use and a reused one ends the session, so tabs take turns: within a tab one refresh is shared, and
+   * across tabs the browser's lock makes the next tab wait and then use the cookie the first one got.
+   */
   async refresh(): Promise<boolean> {
     if (!this.refreshing) {
-      this.refreshing = this.doRefresh().finally(() => {
+      const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+      const run = () => this.doRefresh();
+      const refreshed: Promise<boolean> = locks ? locks.request('sjakkportal-refresh', run).then((ok) => ok) : run();
+      this.refreshing = refreshed.finally(() => {
         this.refreshing = null;
       });
     }
@@ -139,8 +155,12 @@ export class ApiClient {
         return (await this.waitUntilAwake()) ? this.doRefresh(true) : false;
       }
       if (!response.ok) {
-        this.accessToken = null;
-        this.sessionListener(null);
+        // Only the server saying the session is over ends it; a failing server or proxy does not.
+        const error = await toApiError(response);
+        if (error.status === 401 || SESSION_OVER.has(error.code)) {
+          this.accessToken = null;
+          this.sessionListener(null);
+        }
         return false;
       }
       const session = (await response.json()) as SessionResponse<unknown>;
@@ -152,12 +172,15 @@ export class ApiClient {
     }
   }
 
-  private async request<T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>, retried = false, woke = false): Promise<T> {
+  private async request<T>(method: string, path: string, body?: unknown, extraHeaders?: Record<string, string>, retried = false, woke = false,
+    timeoutMs?: number): Promise<T> {
     const headers = new Headers({ Accept: 'application/json', 'X-Trace-Id': traceId(), ...extraHeaders });
     if (body !== undefined) headers.set('Content-Type', 'application/json');
     if (this.accessToken) headers.set('Authorization', `Bearer ${this.accessToken}`);
 
     let response: Response;
+    const controller = timeoutMs ? new AbortController() : null;
+    const timer = controller ? setTimeout(() => controller.abort(), timeoutMs) : null;
     try {
       response = await this.fetchImpl(this.url(path), {
         method,
@@ -165,11 +188,14 @@ export class ApiClient {
         body: body === undefined ? undefined : JSON.stringify(body),
         // Auth endpoints read and set the refresh cookie; nothing else needs cookies.
         credentials: path.startsWith('/api/auth/') ? 'include' : 'same-origin',
+        ...(controller ? { signal: controller.signal } : {}),
       });
     } catch {
+      if (timer) clearTimeout(timer);
       if (!woke && (await this.waitUntilAwake())) return this.afterWaking<T>(method, path, body, extraHeaders, retried);
       throw new ApiError(0, CLIENT_ERRORS.NETWORK, NETWORK_MESSAGE, null);
     }
+    if (timer) clearTimeout(timer);
 
     if (response.ok) {
       if (response.status === 204) return undefined as T;
@@ -184,10 +210,14 @@ export class ApiClient {
     }
     if (error.code === REFRESHABLE && !retried) {
       if (await this.refresh()) {
-        return this.request<T>(method, path, body, extraHeaders, true, woke);
+        return this.request<T>(method, path, body, extraHeaders, true, woke, timeoutMs);
       }
-      this.accessToken = null;
-      this.onSessionExpired();
+      if (this.accessToken === null) {
+        this.onSessionExpired();
+      } else {
+        // The refresh did not get through, but the session is not over: the next request tries again.
+        throw new ApiError(0, CLIENT_ERRORS.NETWORK, NETWORK_MESSAGE, error.traceId);
+      }
     }
     throw error;
   }

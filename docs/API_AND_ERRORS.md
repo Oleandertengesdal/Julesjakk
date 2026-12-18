@@ -89,12 +89,13 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 | GET | `/api/games/{id}/preview` | Player | | What each player stands to win, draw or lose |
 | GET | `/api/games/pending` | Player | | Games waiting for *my* confirmation |
 | POST | `/api/games/{id}/confirm` | Opponent or Admin | | PENDING → FINISHED; ratings move |
-| POST | `/api/games/{id}/reject` | Participant | `reason` (optional) | PENDING → REJECTED. The reporter can use it to withdraw |
+| POST | `/api/games/{id}/reject` | Participant | `reason` (optional) | PENDING → REJECTED. The reporter can use it to withdraw. A tournament game goes back to SCHEDULED instead, with its moves and clock removed |
 | POST | `/api/games/live` | Player (one of the players) or Admin | `whiteId`, `blackId`, `rated`, `category`, `timeControl` | Starts move-by-move entry (LIVE) |
 | POST | `/api/games/{id}/moves` | Participant | `move` (SAN `Nf3` or UCI `g1f3`), `expectedPly` | Validated server-side; mate or stalemate ends the game |
-| POST | `/api/games/{id}/finish` | Participant | `result`, `termination` | LIVE → PENDING (player) or FINISHED (admin) |
-| PUT | `/api/games/{id}/clock` | Participant | `whiteMs`, `blackMs` (0–86 400 000), `running` (`WHITE`, `BLACK` or null), `sequence` | The phone running the chess clock reports its state on every press. LIVE games with a time control only (`CHESS-GAME-003`, `CHESS-GAME-009`). A sequence not newer than the stored one is refused (`CHESS-GAME-005`). Returns the clock; viewers get it in the game view |
-| POST | `/api/games/{id}/abort` | Participant | | LIVE → ABORTED, unrated |
+| POST | `/api/games/{id}/moves/undo` | Participant | `expectedPly` (the current ply count) | Takes back the last move of a LIVE game that was entered by mistake. Returns the game. `CHESS-GAME-003` when there is no move to take back, `CHESS-GAME-005` when the board has moved on |
+| POST | `/api/games/{id}/finish` | Participant | `result`, `termination` | LIVE → PENDING (player) or FINISHED (admin). A `TIMEOUT` win for a side that has only its king left is recorded as a draw (FIDE 6.9) |
+| PUT | `/api/games/{id}/clock` | Participant | `whiteMs`, `blackMs` (0–86 400 000), `running` (`WHITE`, `BLACK` or null), `sequence`, optional `paused` (whose clock was running when it was paused; only with `running` null) | The phone running the chess clock reports its state on every press. LIVE games with a time control only (`CHESS-GAME-003`, `CHESS-GAME-009`). A sequence not newer than the stored one is refused (`CHESS-GAME-005`). Returns the clock; viewers get it in the game view |
+| POST | `/api/games/{id}/abort` | Participant | | LIVE → ABORTED, unrated. A started tournament game is not aborted but starts over: back to SCHEDULED with its moves and clock removed |
 | POST | `/api/games/{id}/start` | Participant | | SCHEDULED tournament game → LIVE |
 | POST | `/api/games/{id}/report` | Participant | `result`, optional `pgn`, `termination` | Result for a SCHEDULED tournament game |
 | GET | `/api/games/{id}/analysis` | Player | | Saved Stockfish analysis; 404 when there is none |
@@ -107,7 +108,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 |--------|------|------|-------|
 | GET | `/api/tournaments` | Player | All tournaments |
 | GET | `/api/tournaments/{id}` | Player | Participants, rounds, pairings, standings or bracket |
-| POST | `/api/tournaments` | Admin | `name`, `description`, `format` (`ROUND_ROBIN`, `DOUBLE_ROUND_ROBIN`, `SWISS`, `SINGLE_ELIMINATION`, `DOUBLE_ELIMINATION`, `ARENA`), `category`, `timeControl`, `rated`, `drawResolution` (knockouts only: `REPLAY`, `BLITZ_PLAYOFF`, `ARMAGEDDON`), `rounds` (Swiss, 1–30), `startsAt`, `endsAt` (arena) |
+| POST | `/api/tournaments` | Admin | `name`, `description`, `format` (`ROUND_ROBIN`, `DOUBLE_ROUND_ROBIN`, `SWISS`, `SINGLE_ELIMINATION`, `DOUBLE_ELIMINATION`, `ARENA`), `category`, `timeControl`, `rated`, `drawResolution` (knockouts only: `REPLAY`, `BLITZ_PLAYOFF`, `ARMAGEDDON`), `rounds` (Swiss, 1–30; at start no more than players − 1 for an even field or players for an odd one. A Swiss that runs out of rematch-free pairings ends after the last round it could pair), `startsAt`, `endsAt` (arena) |
 | POST | `/api/tournaments/{id}/participants` | Admin | `userId`; adds anyone, including managed players |
 | DELETE | `/api/tournaments/{id}/participants/{userId}` | Admin | Before the start |
 | POST | `/api/tournaments/{id}/join` | Player | Sign up while in DRAFT |
@@ -153,7 +154,7 @@ CONNECT frame header: `Authorization: Bearer <token>`. The handshake is accepted
 |-------|---------|-----------|
 | `/topic/games/{id}` | The full game view (same as `GET /api/games/{id}`) | Any change to that game: move, clock press, finish, confirmation, rejection, abort, featuring, correction |
 | `/topic/tv` | The TV view (same as `GET /api/tv`) | The game TV should show changes, or that game changes |
-| `/topic/tournaments/{id}` | The tournament view | Results, new rounds, bracket progress |
+| `/topic/tournaments/{id}` | The tournament view | Results, new rounds, bracket progress, and any change to one of its games (started, reported, rejected, restarted) |
 
 Messages are sent only after the database transaction commits, in order per game. Heartbeats are 10 s in each direction.
 
@@ -249,7 +250,7 @@ All server-side codes, generated from
 | `CHESS-GAME-006` | 409 | Game already imported | Dette partiet er allerede importert. | This Lichess/Chess.com game was imported before; the response links to it. |
 | `CHESS-GAME-007` | 403 | Only participants or admins may modify a game | Bare spillerne i partiet eller en administrator kan gjøre dette. | Only the two players or an admin may change a game. |
 | `CHESS-GAME-008` | 403 | The player who registered a result cannot confirm it | Motstanderen din eller en administrator må bekrefte partiet. | The player who registered the result cannot confirm it; the opponent or an admin must. |
-| `CHESS-GAME-009` | 422 | Time control invalid or inconsistent with the category | Tidskontrollen er ugyldig eller passer ikke med valgt kategori. | Time control must look like `5+3`, `15+10` or `10` (minutes ≤ 600, increment ≤ 180), and agree with the chosen category. |
+| `CHESS-GAME-009` | 422 | Time control invalid or inconsistent with the category | Tidskontrollen er ugyldig eller passer ikke med valgt kategori. | Time control must look like `5+3`, `15+10`, `10` or, for unequal times, `5/4` (White/Black minutes; minutes ≤ 600, increment ≤ 180), and agree with the chosen category. |
 | `CHESS-GAME-010` | 409 | This result cannot be corrected | Resultatet kan ikke endres her: det avgjorde en utslagskamp, eller partiet hører til en turneringsrunde. | Knockout results that decided a match cannot change, because the bracket has moved on. Paired round-robin and Swiss games can be corrected but not annulled. If a knockout result really was wrong, cancel the tournament and start a new one. |
 
 ### Analysis
@@ -270,7 +271,7 @@ All server-side codes, generated from
 | `CHESS-TOURN-005` | 409 | Player already registered | Spilleren er allerede påmeldt. | The player is already signed up. |
 | `CHESS-TOURN-006` | 409 | Pairing not found or result does not fit it | Resultatet passer ikke med oppsettet i turneringen. | A reported result does not belong to this pairing, or the pairing is already decided. |
 | `CHESS-TOURN-007` | 409 | Arena window is not open | Arenaen er ikke åpen akkurat nå. | Arena games can only be registered between the arena's start and end time. |
-| `CHESS-TOURN-008` | 422 | Invalid tournament configuration | Turneringsoppsettet er ugyldig. | A knockout needs a draw rule (and other formats must not have one); an arena needs a start and an end time; Swiss rounds must be 1–30; the end must be after the start. |
+| `CHESS-TOURN-008` | 422 | Invalid tournament configuration | Turneringsoppsettet er ugyldig. | A knockout needs a draw rule (and other formats must not have one); an arena needs a start and an end time; Swiss rounds must be 1–30, and when the tournament starts no more than the players can play without a rematch; the end must be after the start. |
 | `CHESS-TOURN-009` | 409 | Player is not registered in this tournament | Spilleren er ikke påmeldt denne turneringen. | The player is not in this tournament. |
 
 ### Users, import and rate limiting

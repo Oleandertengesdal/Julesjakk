@@ -2,18 +2,56 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
 import { ErrorNotice, Loading } from '../components/ui';
 import { api, ApiError } from '../lib/api';
+import { clockOfTimeControl } from '../lib/format';
 import {
-  checkFlag, formatClock, fromServer, newClock, pause, press, resume, snapshot, start, timeLeft, type ClockState, type Side, type Snapshot,
+  checkFlag, formatClock, needsSide, pause, press, restore, resume, resync, snapshot, start, timeLeft, type ClockState, type Side,
 } from '../lib/clock';
 import type { Game, PlayerRef } from '../lib/types';
 import { useApi } from '../lib/useApi';
+import { useWakeLock } from '../lib/useWakeLock';
 
 const RETRY_MS = 2000;
+/** After this long without an answer the phone says the clock is not saved yet. */
+const SLOW_MS = 1000;
+/** A send that gets no answer is given up and sent again, fresh. */
+const SEND_TIMEOUT_MS = 8000;
 
-function controlOf(timeControl: string | undefined): [number, number] | null {
-  const m = timeControl?.trim().match(/^(\d{1,3})(?:\+(\d{1,3}))?$/);
-  if (!m || Number(m[1]) === 0) return null;
-  return [Number(m[1]) * 60_000, Number(m[2] ?? 0) * 1000];
+const savedKey = (gameId: number) => `sjakkportal.clock.${gameId}`;
+
+/**
+ * The phone's own copy of the clock, so presses the server never got survive a reload. It belongs to
+ * one start of the game: a tournament game played again keeps its id but gets a new start time.
+ */
+function loadSaved(game: Game): ClockState | null {
+  try {
+    const raw = localStorage.getItem(savedKey(game.id));
+    const saved = raw ? (JSON.parse(raw) as { playedAt?: string; state?: ClockState }) : null;
+    return saved?.playedAt === game.playedAt ? saved.state ?? null : null;
+  } catch {
+    return null;
+  }
+}
+
+function save(game: Game, state: ClockState) {
+  try {
+    localStorage.setItem(savedKey(game.id), JSON.stringify({ playedAt: game.playedAt, state }));
+  } catch {
+    // Private mode or full storage: the server copy still works.
+  }
+}
+
+function forget(gameId: number) {
+  try {
+    localStorage.removeItem(savedKey(gameId));
+  } catch {
+    // nothing to do
+  }
+}
+
+/** [White's starting time, increment, Black's starting time] in ms; Black's differs in armageddon (5/4). */
+function controlOf(timeControl: string | undefined): [number, number, number] | null {
+  const clock = clockOfTimeControl(timeControl);
+  return clock && [clock.whiteMs, clock.incrementMs, clock.blackMs];
 }
 
 /**
@@ -23,6 +61,11 @@ function controlOf(timeControl: string | undefined): [number, number] | null {
 export default function ClockPage() {
   const { id } = useParams();
   const { data: game, error, loading } = useApi<Game>(`/api/games/${id}`);
+
+  const over = !!game && game.status !== 'LIVE';
+  useEffect(() => {
+    if (over && game) forget(game.id);
+  }, [over, game]);
 
   if (error) return <Centered><ErrorNotice error={error} /></Centered>;
   if (loading || !game) return <Centered><Loading label="Henter partiet" /></Centered>;
@@ -36,28 +79,40 @@ export default function ClockPage() {
   return <Clock game={game} control={control} />;
 }
 
-function Clock({ game, control }: { game: Game; control: [number, number] }) {
+function Clock({ game, control }: { game: Game; control: [number, number, number] }) {
   const navigate = useNavigate();
-  const [state, setState] = useState<ClockState>(() =>
-    game.clock ? fromServer(game.clock, performance.now()) : newClock(control[0], control[1]));
+  const [state, setState] = useState<ClockState>(() => restore(loadSaved(game), game.clock, Date.now(), control));
+  // The newest state, for taps that land before React has re-rendered and for the sender.
+  const latest = useRef(state);
   const [flipped, setFlipped] = useState(false);
   const [, setTick] = useState(0);
   const [finishing, setFinishing] = useState(false);
   const [finishError, setFinishError] = useState<ApiError | null>(null);
-  const sync = useClockSync(game.id);
-  const now = performance.now();
+  const now = Date.now();
+
+  const commit = useCallback((next: ClockState) => {
+    latest.current = next;
+    setState(next);
+    save(game, next);
+  }, [game]);
+
+  const sync = useClockSync(game.id, latest, game.clock?.sequence ?? 0, () => commit(resync(latest.current)));
 
   const change = useCallback((next: (s: ClockState, t: number) => ClockState) => {
-    setState((current) => {
-      const t = performance.now();
-      const updated = next(current, t);
-      if (updated !== current) {
-        sync.send(snapshot(updated, t));
-        if (updated.flagged && !current.flagged) navigator.vibrate?.([200, 100, 200]);
-      }
-      return updated;
-    });
-  }, [sync]);
+    const current = latest.current;
+    const updated = next(current, Date.now());
+    if (updated === current) return;
+    commit(updated);
+    sync.send();
+    if (updated.flagged && !current.flagged) navigator.vibrate?.([200, 100, 200]);
+  }, [commit, sync]);
+
+  // A saved copy newer than the server's (presses made while offline, then a reload) goes out now.
+  const { send } = sync;
+  useEffect(() => {
+    save(game, latest.current);
+    send();
+  }, [game, send]);
 
   // Repaint ten times a second and flag a player whose time runs out.
   useEffect(() => {
@@ -80,6 +135,7 @@ function Clock({ game, control }: { game: Game; control: [number, number] }) {
     setFinishError(null);
     try {
       await api.post(`/api/games/${game.id}/finish`, { result: loser === 'WHITE' ? 'BLACK_WIN' : 'WHITE_WIN', termination: 'TIMEOUT' });
+      forget(game.id);
       navigate(`/matches/${game.id}`);
     } catch (e) {
       setFinishError(e as ApiError);
@@ -139,51 +195,68 @@ function Controls({ state, onStart, onPause, onResume, onFlip, gameId, unsynced 
     <div className="flex flex-wrap items-center justify-center gap-3 bg-ink px-3 py-3">
       {!state.started && <button type="button" className={`${button} bg-berry`} onClick={onStart}>Start klokken</button>}
       {state.running && <button type="button" className={button} onClick={onPause}>Pause</button>}
-      {state.started && !state.running && !state.flagged && <button type="button" className={`${button} bg-berry`} onClick={onResume}>Fortsett</button>}
+      {state.paused && !state.running && !state.flagged && <button type="button" className={`${button} bg-berry`} onClick={onResume}>Fortsett</button>}
       <button type="button" className={button} onClick={onFlip}>Bytt side</button>
       <Link to={`/matches/${gameId}`} className={button}>Lukk</Link>
       <p className="w-full text-center text-xs text-snow/70" role="status">
-        {!state.started ? 'Svart trykker for å starte hvits klokke.' : unsynced ? 'Ikke lagret ennå – prøver igjen.' : 'Vises på TV-en.'}
+        {!state.started ? 'Svart trykker for å starte hvits klokke.'
+          : needsSide(state) ? 'Klokken står. Den som nettopp trakk, trykker på sin side for å starte motstanderens klokke.'
+            : unsynced ? 'Ikke lagret ennå – prøver igjen.' : 'Vises på TV-en.'}
       </p>
     </div>
   );
 }
 
 /**
- * Sends the newest clock state to the server. Only the latest snapshot matters: a failed send is
- * retried with whatever is newest then, and a "stale" answer (another device was newer) is dropped.
+ * Sends the clock to the server whenever it has changes the server has not confirmed. Each send
+ * reads the clock as it is at that moment, so time spent waiting for the network is not handed to
+ * the running player. A send that fails is repeated every two seconds as a new, numbered state, so a
+ * slow copy of an earlier attempt that turns up later is refused as older. Sends never wait for a
+ * sleeping server: they fail fast and are repeated, and the phone keeps time meanwhile.
  */
-function useClockSync(gameId: number) {
-  const latest = useRef<Snapshot | null>(null);
+function useClockSync(gameId: number, latest: React.RefObject<ClockState>, serverSequence: number, onResend: () => void) {
+  const confirmed = useRef(serverSequence);
   const inFlight = useRef(false);
   const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const slow = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resend = useRef(onResend);
+  resend.current = onResend;
   const [unsynced, setUnsynced] = useState(false);
 
   const flush = useCallback(async () => {
-    if (inFlight.current || !latest.current) return;
-    const sending = latest.current;
+    if (inFlight.current || latest.current.sequence <= confirmed.current) return;
+    const sending = snapshot(latest.current, Date.now());
     inFlight.current = true;
+    slow.current = setTimeout(() => setUnsynced(true), SLOW_MS);
+    let failed = false;
     try {
-      await api.put(`/api/games/${gameId}/clock`, sending);
-      if (latest.current === sending) latest.current = null;
-      setUnsynced(false);
+      await api.put(`/api/games/${gameId}/clock`, sending, { wait: false, timeoutMs: SEND_TIMEOUT_MS });
+      confirmed.current = Math.max(confirmed.current, sending.sequence);
     } catch (e) {
-      const stale = e instanceof ApiError && e.code === 'CHESS-GAME-005';
-      const over = e instanceof ApiError && (e.code === 'CHESS-GAME-003' || e.code === 'CHESS-GAME-007');
-      if (stale || over) {
-        if (latest.current === sending) latest.current = null;
-      } else {
-        setUnsynced(true);
-        retry.current = setTimeout(() => void flush(), RETRY_MS);
-      }
+      // Stale: the server already has this or something newer. Over: the game has ended. Neither is worth repeating.
+      const settled = e instanceof ApiError && ['CHESS-GAME-005', 'CHESS-GAME-003', 'CHESS-GAME-007'].includes(e.code);
+      if (settled) confirmed.current = Math.max(confirmed.current, sending.sequence);
+      else failed = true;
     } finally {
       inFlight.current = false;
+      if (slow.current) clearTimeout(slow.current);
+      slow.current = null;
     }
-    if (latest.current && latest.current !== sending && !retry.current) void flush();
-  }, [gameId]);
+    if (failed) {
+      setUnsynced(true);
+      retry.current ??= setTimeout(() => {
+        retry.current = null;
+        resend.current();
+        void flush();
+      }, RETRY_MS);
+    } else if (latest.current.sequence > confirmed.current) {
+      void flush();
+    } else {
+      setUnsynced(false);
+    }
+  }, [gameId, latest]);
 
-  const send = useCallback((s: Snapshot) => {
-    latest.current = s;
+  const send = useCallback(() => {
     if (retry.current) {
       clearTimeout(retry.current);
       retry.current = null;
@@ -191,18 +264,11 @@ function useClockSync(gameId: number) {
     void flush();
   }, [flush]);
 
-  useEffect(() => () => { if (retry.current) clearTimeout(retry.current); }, []);
-  return { send, unsynced };
-}
-
-/** Keeps the phone's screen on while the clock is open, where the browser allows it. */
-function useWakeLock() {
-  useEffect(() => {
-    let lock: { release: () => Promise<void> } | null = null;
-    const nav = navigator as Navigator & { wakeLock?: { request: (type: 'screen') => Promise<{ release: () => Promise<void> }> } };
-    nav.wakeLock?.request('screen').then((l) => { lock = l; }).catch(() => { /* not allowed: fine */ });
-    return () => { void lock?.release(); };
+  useEffect(() => () => {
+    if (retry.current) clearTimeout(retry.current);
+    if (slow.current) clearTimeout(slow.current);
   }, []);
+  return { send, unsynced };
 }
 
 function Centered({ children }: { children: React.ReactNode }) {

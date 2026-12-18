@@ -25,7 +25,7 @@ public record SjakkportalProperties(Jwt jwt, Cookie cookie, Cors cors, Bootstrap
      * @param url the server's public address; Render provides it as RENDER_EXTERNAL_URL
      */
     public record KeepAwake(String url, LocalDate from, LocalDate until,
-                            @DefaultValue("07:30") LocalTime dailyFrom, @DefaultValue("22:00") LocalTime dailyUntil,
+                            @DefaultValue("10:00") LocalTime dailyFrom, @DefaultValue("19:45") LocalTime dailyUntil,
                             @DefaultValue("Europe/Oslo") ZoneId zone, @DefaultValue("10m") Duration interval) {
 
         public boolean enabled() {

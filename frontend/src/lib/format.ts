@@ -67,20 +67,41 @@ export function formatDateTime(iso: string | null | undefined): string {
   return iso ? dateTimeFormat.format(new Date(iso)) : '';
 }
 
+export interface TimeControlClock { whiteMs: number; blackMs: number; incrementMs: number }
+
 /**
- * Same rule as the server: minutes + increment seconds, under 10 is blitz, under 60 rapid, else classical.
- * Returns null for text that is not a time control.
+ * The clock of a time control: "5+3", "10", or unequal times as in armageddon, "5/4" (White 5
+ * minutes, Black 4) or "5/4+2". Null when there is no clock or the text is not a time control.
+ */
+export function clockOfTimeControl(timeControl: string | null | undefined): TimeControlClock | null {
+  const compact = (timeControl ?? '').replace(/\s/g, '');
+  const match = /^([0-9]{1,3})(?:\/([0-9]{1,3}))?(?:\+([0-9]{1,3}))?$/.exec(compact);
+  if (!match) return null;
+  const white = Number(match[1]);
+  const black = match[2] ? Number(match[2]) : white;
+  const increment = match[3] ? Number(match[3]) : 0;
+  if (white < 1 || white > 600 || black < 1 || black > 600 || increment > 180) return null;
+  return { whiteMs: white * 60_000, blackMs: black * 60_000, incrementMs: increment * 1000 };
+}
+
+/**
+ * Same rule as the server, which is Lichess's: the estimated length is seconds + 40 × increment; under
+ * 480 s is blitz (bullet included), under 1500 s rapid, else classical. With unequal times the longer one
+ * counts. Empty means no clock (classical); null for text that is not a time control.
  */
 export function categoryForTimeControl(timeControl: string): Category | null {
-  const compact = timeControl.replace(/\s/g, '');
-  if (compact === '') return 'CLASSICAL';
-  const match = /^([0-9]{1,3})(?:\+([0-9]{1,3}))?$/.exec(compact);
-  if (!match) return null;
-  const minutes = Number(match[1]);
-  const increment = match[2] ? Number(match[2]) : 0;
-  if (minutes < 1 || minutes > 600 || increment > 180) return null;
-  const estimate = minutes + increment;
-  return estimate < 10 ? 'BLITZ' : estimate < 60 ? 'RAPID' : 'CLASSICAL';
+  if (timeControl.replace(/\s/g, '') === '') return 'CLASSICAL';
+  const clock = clockOfTimeControl(timeControl);
+  if (!clock) return null;
+  const estimate = Math.max(clock.whiteMs, clock.blackMs) / 1000 + 40 * clock.incrementMs / 1000;
+  return estimate < 480 ? 'BLITZ' : estimate < 1500 ? 'RAPID' : 'CLASSICAL';
+}
+
+/** A time control for display: unequal times are written out ("5 mot 4 min"). */
+export function formatTimeControl(timeControl: string): string {
+  const match = /^\s*([0-9]{1,3})\s*\/\s*([0-9]{1,3})\s*(?:\+\s*([0-9]{1,3}))?\s*$/.exec(timeControl);
+  if (!match) return timeControl;
+  return `${match[1]} mot ${match[2]} min${match[3] ? ` +${match[3]}` : ''}`;
 }
 
 /** Rounds percentages so that they always add up to exactly 100 (largest remainder method). */

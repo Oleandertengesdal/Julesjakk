@@ -22,15 +22,16 @@ import org.junit.jupiter.params.provider.CsvSource;
 
 /**
  * Render's free server sleeps after 15 minutes without requests. Over Christmas the family wants it ready
- * from 08:00 to 22:00, so the server pings itself while that window is open.
+ * from 10:00 to 20:00, and no longer: Render's free hours are shared with other projects. So the server pings
+ * itself from 10:00, with the last ping before 19:45, and Render puts it to sleep by 20:00.
  */
 class KeepAwakeTest {
 
     private static final ZoneId OSLO = ZoneId.of("Europe/Oslo");
 
     static KeepAwake christmas(String url) {
-        return new KeepAwake(url, LocalDate.of(2026, 12, 20), LocalDate.of(2027, 1, 12),
-                LocalTime.of(7, 30), LocalTime.of(22, 0), OSLO, Duration.ofMinutes(10));
+        return new KeepAwake(url, LocalDate.of(2026, 12, 20), LocalDate.of(2027, 1, 1),
+                LocalTime.of(10, 0), LocalTime.of(19, 45), OSLO, Duration.ofMinutes(10));
     }
 
     static Clock at(String osloDateTime) {
@@ -43,29 +44,30 @@ class KeepAwakeTest {
         @ParameterizedTest(name = "{0} → {1}")
         @CsvSource({
                 "2026-12-19T12:00, false",   // the day before the holiday
-                "2026-12-20T07:29, false",   // first morning, before the server should be up
-                "2026-12-20T07:30, true",    // awake ahead of 08:00, so nobody waits at eight
+                "2026-12-20T09:59, false",   // first morning, before ten
+                "2026-12-20T10:00, true",
                 "2026-12-24T15:00, true",
-                "2026-12-31T21:59, true",
-                "2026-12-31T22:00, false",   // stops at ten; Render puts it to sleep 15 minutes later
-                "2027-01-01T03:00, false",   // the night is left alone
-                "2027-01-12T21:30, true",    // the last day counts
-                "2027-01-13T08:00, false",   // the day after
+                "2026-12-31T19:44, true",    // the last ping of the day
+                "2026-12-31T19:45, false",   // no more pings; Render puts it to sleep by 20:00
+                "2026-12-31T21:00, false",   // the evening is left alone
+                "2027-01-01T03:00, false",   // so is the night
+                "2027-01-01T12:00, true",    // New Year's Day is the last day
+                "2027-01-02T12:00, false",   // the day after
         })
-        void isOpenFromHalfPastSevenToTenEveryDayOfTheHoliday(String osloTime, boolean open) {
+        void isOpenFromTenToQuarterToEightEveryDayOfTheHoliday(String osloTime, boolean open) {
             assertThat(christmas("https://x.onrender.com").isOpenAt(Instant.now(at(osloTime)))).isEqualTo(open);
         }
 
         @Test
         void followsOsloTimeWhateverTheServersOwnClockSays() {
-            // 06:30 UTC is 07:30 in Oslo in winter.
-            assertThat(christmas("https://x.onrender.com").isOpenAt(Instant.parse("2026-12-20T06:30:00Z"))).isTrue();
-            assertThat(christmas("https://x.onrender.com").isOpenAt(Instant.parse("2026-12-20T06:29:00Z"))).isFalse();
+            // 09:00 UTC is 10:00 in Oslo in winter.
+            assertThat(christmas("https://x.onrender.com").isOpenAt(Instant.parse("2026-12-20T09:00:00Z"))).isTrue();
+            assertThat(christmas("https://x.onrender.com").isOpenAt(Instant.parse("2026-12-20T08:59:00Z"))).isFalse();
         }
 
         @Test
         void isClosedWithoutDatesOrWithoutAnAddressToPing() {
-            KeepAwake noDates = new KeepAwake("https://x.onrender.com", null, null, LocalTime.of(7, 30), LocalTime.of(22, 0), OSLO,
+            KeepAwake noDates = new KeepAwake("https://x.onrender.com", null, null, LocalTime.of(10, 0), LocalTime.of(19, 45), OSLO,
                     Duration.ofMinutes(10));
             assertThat(noDates.isOpenAt(Instant.parse("2026-12-24T12:00:00Z"))).isFalse();
             assertThat(christmas("").enabled()).isFalse();
@@ -136,8 +138,8 @@ class KeepAwakeTest {
 
         @Test
         void runsOnItsOwnScheduleOnceStarted() throws Exception {
-            KeepAwake every50ms = new KeepAwake(url, LocalDate.of(2026, 12, 20), LocalDate.of(2027, 1, 12),
-                    LocalTime.of(7, 30), LocalTime.of(22, 0), OSLO, Duration.ofMillis(50));
+            KeepAwake every50ms = new KeepAwake(url, LocalDate.of(2026, 12, 20), LocalDate.of(2027, 1, 1),
+                    LocalTime.of(10, 0), LocalTime.of(19, 45), OSLO, Duration.ofMillis(50));
             KeepAwakePinger pinger = new KeepAwakePinger(every50ms, at("2026-12-24T10:00"), Duration.ZERO);
             pinger.start();
             try {

@@ -108,7 +108,7 @@ export default function NewGamePage() {
 
         <div className="grid gap-4 sm:grid-cols-2">
           <TextField label="Tidskontroll" placeholder="For eksempel 5+3" value={timeControl} onChange={(e) => setTimeControl(e.target.value)}
-            hint={derived ? `Teller som ${CATEGORY_LABEL[derived].toLowerCase()}.` : 'Minutter + tillegg i sekunder. Tomt betyr uten klokke.'} error={timeControlError} />
+            hint={derived ? `Teller som ${CATEGORY_LABEL[derived].toLowerCase()}.` : 'Minutter + tillegg i sekunder, for eksempel 5+3. Armageddon: 5/4 (hvit 5 min, svart 4). Tomt betyr uten klokke.'} error={timeControlError} />
           <SelectField label="Kategori" value={effectiveCategory} disabled={!!derived} onChange={(e) => setCategory(e.target.value as Category)}
             hint={derived ? 'Bestemt av tidskontrollen.' : undefined}>
             {(['BLITZ', 'RAPID', 'CLASSICAL'] as Category[]).map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}

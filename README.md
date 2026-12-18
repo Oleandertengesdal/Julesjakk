@@ -20,7 +20,7 @@ The interface is in Norwegian (bokmål); code and documentation are in English.
 - **Games**:
   - Register a result, with or without the moves (PGN), or enter moves live, one by one, while the game is played.
   - A result registered by a player stays *pending* until the opponent confirms it; an admin can register or confirm any game.
-  - Separate Elo ratings for blitz, rapid and classical.
+  - Separate Elo ratings for blitz, rapid and classical, split by time control as on Lichess.
   - Each player sees what they stand to win, draw or lose before a game.
   - An admin can correct a confirmed result or annul a game, with a reason. Ratings are recomputed as
     if the right result had been registered from the start ([how](docs/ARCHITECTURE.md#result-corrections)).
@@ -40,7 +40,7 @@ The interface is in Norwegian (bokmål); code and documentation are in English.
   with both clocks when a phone is used as the chess clock. Press F for full screen and E for the evaluation bar.
 - **Tournaments**:
   - Formats: round-robin (single or double), Swiss, single and double elimination, and arena.
-  - Draws in knockout games are settled by a per-tournament rule: replay, a blitz playoff with armageddon, or straight armageddon.
+  - Draws in knockout games are settled by a per-tournament rule: replay, a blitz playoff with armageddon, or straight armageddon (White 5 min, Black 4 min; a draw sends Black through).
 - **Leaderboard** (*Toppliste*): a podium and the full table per time category, with each player's
   win-draw-loss record, form and rating change over 30 days, plus family records such as the longest
   winning streak, the month's biggest climber and the most accurate player.
@@ -198,8 +198,8 @@ Backend settings are environment variables; the defaults suit local development 
 | `SJAKKPORTAL_CLIENT_IP_TRUSTED_HOPS` | `1` | Which entry of that header to use, counted from the right |
 | `RENDER_EXTERNAL_URL` | set by Render | The server's public address. The keep-awake pings go to it ([holidays](docs/DEPLOYMENT.md#christmas-holidays)) |
 | `SJAKKPORTAL_KEEP_AWAKE_URL` | `RENDER_EXTERNAL_URL` | Address to ping instead. Empty, and no `RENDER_EXTERNAL_URL`: keep-awake is off |
-| `SJAKKPORTAL_KEEP_AWAKE_FROM` | `2026-12-20` | First day the server is kept awake 07:30–22:00 Oslo time |
-| `SJAKKPORTAL_KEEP_AWAKE_UNTIL` | `2027-01-12` | Last day (included) |
+| `SJAKKPORTAL_KEEP_AWAKE_FROM` | `2026-12-20` | First day the server is kept awake 10:00–20:00 Oslo time |
+| `SJAKKPORTAL_KEEP_AWAKE_UNTIL` | `2027-01-01` | Last day (included) |
 | `VITE_API_URL` | empty | Frontend build: API base URL. Empty when `/api` is on the same origin (the dev proxy, the Vercel rewrite) |
 | `VITE_WS_URL` | empty | Frontend build: WebSocket URL. In production `wss://<render-service>.onrender.com/ws` |
 

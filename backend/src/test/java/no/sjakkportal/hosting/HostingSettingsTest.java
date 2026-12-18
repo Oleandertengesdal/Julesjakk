@@ -29,14 +29,24 @@ class HostingSettingsTest extends ApiIntegrationTest {
     private HealthEndpointGroups healthGroups;
 
     @Test
-    void keepsAwakeOverChristmasFromHalfPastSevenToTenOsloTime() {
+    void keepsAwakeFromTwentiethOfDecemberToNewYearsDayFromTenOsloTime() {
         SjakkportalProperties.KeepAwake keepAwake = properties.keepAwake();
         assertThat(keepAwake.from()).isEqualTo(LocalDate.of(2026, 12, 20));
-        assertThat(keepAwake.until()).isEqualTo(LocalDate.of(2027, 1, 12));
-        assertThat(keepAwake.dailyFrom()).isEqualTo(LocalTime.of(7, 30));
-        assertThat(keepAwake.dailyUntil()).isEqualTo(LocalTime.of(22, 0));
+        assertThat(keepAwake.until()).isEqualTo(LocalDate.of(2027, 1, 1));
+        assertThat(keepAwake.dailyFrom()).isEqualTo(LocalTime.of(10, 0));
+        assertThat(keepAwake.dailyUntil()).isEqualTo(LocalTime.of(19, 45));
         assertThat(keepAwake.zone()).isEqualTo(ZoneId.of("Europe/Oslo"));
         assertThat(keepAwake.interval()).isEqualTo(Duration.ofMinutes(10));
+    }
+
+    @Test
+    void neverKeepsTheServerAwakeMoreThanTenHoursADay() {
+        // Render's free hours are shared with other projects. The server is awake from the first ping until
+        // 15 minutes after the last one, when Render puts it to sleep.
+        SjakkportalProperties.KeepAwake keepAwake = properties.keepAwake();
+        Duration renderIdleTimeout = Duration.ofMinutes(15);
+        assertThat(Duration.between(keepAwake.dailyFrom(), keepAwake.dailyUntil()).plus(renderIdleTimeout))
+                .isLessThanOrEqualTo(Duration.ofHours(10));
     }
 
     @Test

@@ -5,8 +5,9 @@ import { useLiveEval } from '../analysis/useLiveEval';
 import { Board } from '../components/Board';
 import { EvalBar } from '../components/EvalBar';
 import { capturedPieces, START_FEN } from '../lib/chess';
-import { CATEGORY_LABEL, resultMark, TERMINATION_LABEL } from '../lib/format';
-import { useTopic } from '../lib/live';
+import { CATEGORY_LABEL, formatTimeControl, resultMark, TERMINATION_LABEL } from '../lib/format';
+import { useResync, useTopic } from '../lib/live';
+import { useWakeLock } from '../lib/useWakeLock';
 import { useApi } from '../lib/useApi';
 import type { TvState } from '../lib/types';
 
@@ -18,6 +19,7 @@ import type { TvState } from '../lib/types';
 export default function TvPage() {
   const tv = useApi<TvState>('/api/tv');
   useTopic<TvState>('/topic/tv', (state) => tv.setData(state));
+  useResync(() => void tv.reload());
   const [showEval, setShowEval] = useState(() => localStorageFlag('sjakkportal.tv.eval'));
   const game = tv.data?.game ?? null;
   const fen = game?.currentFen ?? START_FEN;
@@ -43,12 +45,7 @@ export default function TvPage() {
   }, []);
 
   // Keep the screen awake on tablets and TVs while this page is open.
-  useEffect(() => {
-    let lock: { release(): Promise<void> } | null = null;
-    const nav = navigator as Navigator & { wakeLock?: { request(type: 'screen'): Promise<{ release(): Promise<void> }> } };
-    nav.wakeLock?.request('screen').then((l) => { lock = l; }).catch(() => {});
-    return () => { void lock?.release(); };
-  }, []);
+  useWakeLock();
 
   const moveNumber = game ? Math.ceil(game.plyCount / 2) : 0;
 
@@ -68,7 +65,7 @@ export default function TvPage() {
               <div>
                 <p className="text-[2.2vh] font-semibold text-birch">
                   {tv.data?.reason === 'RECENT' ? 'Siste parti' : game.status === 'LIVE' ? '● Direkte' : 'Ferdig'}
-                  {', '}{CATEGORY_LABEL[game.category]}{game.timeControl ? ` ${game.timeControl}` : ''}
+                  {', '}{CATEGORY_LABEL[game.category]}{game.timeControl ? ` ${formatTimeControl(game.timeControl)}` : ''}
                 </p>
                 <PlayerBlock name={game.black.displayName} rating={tv.data?.blackRating} pieces={captured.byBlack} advantage={-captured.balance} toMove={game.status === 'LIVE' && fen.split(' ')[1] === 'b'} />
                 {game.clock && <div className="mt-[1vh] pl-[2.6vh]"><PlayerClock clock={game.clock} side="BLACK" size="xl" /></div>}
