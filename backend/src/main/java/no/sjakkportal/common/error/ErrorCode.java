@@ -115,6 +115,8 @@ public enum ErrorCode {
             "Turneringsoppsettet er ugyldig."),
     TOURNAMENT_NOT_PARTICIPANT("CHESS-TOURN-009", HttpStatus.CONFLICT, "Player is not registered in this tournament",
             "Spilleren er ikke påmeldt denne turneringen."),
+    TOURNAMENT_GAME_IN_PROGRESS("CHESS-TOURN-010", HttpStatus.CONFLICT, "Player has a game in progress in this tournament",
+            "Partiet som pågår, må avsluttes først. Registrer resultatet, og forlat turneringen etterpå."),
 
     // --- Users, imports, rate limiting --------------------------------------------------
     USER_CANNOT_DISABLE("CHESS-USER-002", HttpStatus.CONFLICT, "This account cannot be disabled",

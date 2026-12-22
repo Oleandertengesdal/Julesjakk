@@ -11,7 +11,7 @@ export function WakeBanner({ client = api }: { client?: ApiClient }) {
   if (!waking) return null;
   return (
     <div role="status" className="fixed inset-x-0 bottom-0 z-50 flex justify-center px-3 pb-4">
-      <p className="rounded-md bg-spruce px-4 py-2.5 text-sm text-snow shadow-lg">
+      <p className="rise rounded-2xl bg-ivory px-5 py-3 font-bold text-ink shadow-[0_10px_30px_-8px_rgb(0_0_0/0.7)]">
         Serveren våkner etter en pause. Det kan ta opptil to minutter – siden fortsetter av seg selv.
       </p>
     </div>

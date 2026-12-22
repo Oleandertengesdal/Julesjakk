@@ -43,9 +43,10 @@ describe('Layout', () => {
     mockApi({ get: [['/api/games/pending', [makeGame({ status: 'PENDING' }), makeGame({ id: 18, status: 'PENDING' })]]] });
     renderLayout();
     const menu = screen.getByRole('navigation', { name: 'Hovedmeny' });
-    for (const name of ['Nytt parti', 'Toppliste', 'Åpninger', 'Turneringer', 'Spillere', 'TV']) {
+    for (const name of ['Toppliste', 'Åpninger', 'Turneringer', 'Spillere', 'TV']) {
       expect(within(menu).getByRole('link', { name })).toBeInTheDocument();
     }
+    expect(screen.getAllByRole('link', { name: 'Nytt parti' })[0]).toHaveAttribute('href', '/games/new');
     expect(within(menu).getByRole('link', { name: 'Toppliste' })).toHaveAttribute('href', '/toppliste');
     expect(within(menu).queryByRole('link', { name: 'Admin' })).toBeNull();
     expect((await screen.findAllByLabelText('2 venter')).length).toBeGreaterThan(0);
@@ -58,12 +59,15 @@ describe('Layout', () => {
     const auth = authAs(kariUser);
     renderLayout(auth);
     const bar = screen.getByRole('navigation', { name: 'Snarveier' });
-    expect(within(bar).getByRole('link', { name: /Åpninger/ })).toHaveAttribute('href', '/apninger');
+    expect(within(bar).getByRole('link', { name: /Turneringer/ })).toHaveAttribute('href', '/tournaments');
     await userEvent.click(within(bar).getByRole('button', { name: /Meny/ }));
     const sheet = screen.getByRole('dialog', { name: 'Meny' });
-    expect(within(sheet).getByRole('link', { name: 'Turneringer' })).toBeInTheDocument();
+    expect(within(sheet).getByRole('link', { name: 'Åpninger' })).toBeInTheDocument();
     expect(within(sheet).queryByRole('link', { name: 'Admin' })).toBeNull();
     await userEvent.click(within(sheet).getByRole('button', { name: 'Lukk' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    await userEvent.click(within(bar).getByRole('button', { name: /Meny/ }));
+    await userEvent.keyboard('{Escape}');
     expect(screen.queryByRole('dialog')).toBeNull();
     await userEvent.click(within(bar).getByRole('button', { name: /Meny/ }));
     await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Logg ut' }));

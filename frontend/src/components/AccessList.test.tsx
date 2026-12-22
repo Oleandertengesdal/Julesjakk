@@ -1,7 +1,9 @@
 import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it, vi } from 'vitest';
+import { answerDialog } from '../test/harness';
 import { AccessList } from './AccessList';
+import { DialogHost } from './Dialogs';
 import type { User } from '../lib/types';
 
 const ratings = { BLITZ: { rating: 1200, ratedGames: 0 }, RAPID: { rating: 1200, ratedGames: 0 }, CLASSICAL: { rating: 1200, ratedGames: 0 } };
@@ -25,14 +27,15 @@ describe('AccessList', () => {
 
   it('asks before shutting someone out, then reports the choice', async () => {
     const onToggle = vi.fn().mockResolvedValue(undefined);
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
-    render(<AccessList users={users} currentUserId={1} onToggle={onToggle} />);
+    render(<><AccessList users={users} currentUserId={1} onToggle={onToggle} /><DialogHost /></>);
     await userEvent.click(screen.getByRole('button', { name: 'Deaktiver Kari' }));
+    await answerDialog(userEvent, 'Avbryt');
     expect(onToggle).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Deaktiver Kari' }));
+    await answerDialog(userEvent, 'Deaktiver');
     expect(onToggle).toHaveBeenCalledWith(2, false);
     await userEvent.click(screen.getByRole('button', { name: 'Aktiver Ola' }));
     expect(onToggle).toHaveBeenCalledWith(3, true);
-    expect(confirm).toHaveBeenCalledTimes(2);
+    expect(screen.queryByRole('alertdialog')).toBeNull(); // letting someone in needs no question
   });
 });

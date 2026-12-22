@@ -70,10 +70,10 @@ export class EngineDriver {
     transport.send('isready');
   }
 
-  /** The best move and score of one position. */
-  evaluate(fen: string, depth: number): Promise<EngineResult> {
+  /** The best move and score of one position, with the runners-up when more than one line is asked for. */
+  evaluate(fen: string, depth: number, lines = 1): Promise<EngineResult> {
     return new Promise((resolve, reject) => {
-      this.enqueue(fen, depth, 1, () => {}, (result) => resolve(result as EngineResult), reject);
+      this.enqueue(fen, depth, lines, () => {}, (result) => resolve(result as EngineResult), reject);
     });
   }
 

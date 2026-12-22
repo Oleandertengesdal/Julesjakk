@@ -1,6 +1,8 @@
 package no.sjakkportal.stats;
 
 import java.sql.Timestamp;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumSet;
@@ -16,6 +18,7 @@ import no.sjakkportal.opening.OpeningBook;
 import no.sjakkportal.rating.EloCalculator;
 import no.sjakkportal.rating.TimeCategory;
 import no.sjakkportal.stats.StatsViews.Badge;
+import no.sjakkportal.stats.StatsViews.BadgeGoal;
 import no.sjakkportal.stats.StatsViews.BestWin;
 import no.sjakkportal.stats.StatsViews.FamilyRecords;
 import no.sjakkportal.stats.StatsViews.OpeningRecord;
@@ -26,6 +29,7 @@ import no.sjakkportal.stats.StatsViews.HeadToHead;
 import no.sjakkportal.stats.StatsViews.LeaderboardRow;
 import no.sjakkportal.stats.StatsViews.Matchup;
 import no.sjakkportal.stats.StatsViews.OpponentStat;
+import no.sjakkportal.stats.StatsViews.Placing;
 import no.sjakkportal.stats.StatsViews.PlayerStats;
 import no.sjakkportal.stats.StatsViews.RatingPoint;
 import no.sjakkportal.stats.StatsViews.Record;
@@ -46,10 +50,15 @@ public class StatsService {
 
     private static final int NEMESIS_MIN_GAMES = 3;
     private static final int GIANT_KILLER_GAP = 200;
+    private static final int QUICK_MATE_MOVES = 15;
+    private static final int MARATHON_MOVES = 60;
+    private static final int FAMILY_CHAMPION_MIN = 4;
+    private static final ZoneId OSLO = ZoneId.of("Europe/Oslo");
 
     /** One finished game from the player's point of view. */
     private record PlayerGame(long gameId, String category, boolean white, long opponent, double score, boolean rated,
-                              Integer myRatingBefore, Integer opponentRatingBefore, Timestamp playedAt, String openingName) {
+                              Integer myRatingBefore, Integer opponentRatingBefore, Timestamp playedAt, String openingName,
+                              String termination, int plyCount) {
     }
 
     /** How many opening families to list per colour on a player's page. */
@@ -128,11 +137,15 @@ public class StatsService {
                 analysed++;
             }
         }
+        List<BadgeGoal> goals = new ArrayList<>();
+        List<Placing> placings = placings(userId);
+        List<Badge> badges = badges(userId, all, placings, goals);
         return new PlayerStats(user, category == null ? "ALL" : category.name(), games.size(), total[0], total[1], total[2],
                 record(white), record(black), current, longest, form, ratings(userId),
                 analysed == 0 ? null : Math.round(accuracySum / analysed * 10) / 10.0, analysed,
-                analysed == 0 ? 0 : Math.round((double) blunders / analysed * 100) / 100.0, nemesis, favourite, badges(userId, all),
-                opponents(games), bestWin(games), openings(games, true), openings(games, false));
+                analysed == 0 ? 0 : Math.round((double) blunders / analysed * 100) / 100.0, nemesis, favourite, badges,
+                opponents(games), bestWin(games), openings(games, true), openings(games, false), goals, placings,
+                moveGrades(userId, ids), (int) games.stream().filter(StatsService::wonByMate).count());
     }
 
     private List<OpponentRecord> opponents(List<PlayerGame> games) {
@@ -315,57 +328,128 @@ public class StatsService {
 
     // ------------------------------------------------------------------------------------------
 
-    private List<Badge> badges(long userId, List<PlayerGame> all) {
+    private static boolean wonByMate(PlayerGame game) {
+        return game.score() == 1.0 && "CHECKMATE".equals(game.termination());
+    }
+
+    /** The player's own moves in analysed games, counted by grade. */
+    private Map<String, Integer> moveGrades(long userId, List<Long> gameIds) {
+        Map<String, Integer> grades = new LinkedHashMap<>();
+        if (!gameIds.isEmpty()) {
+            jdbc.sql("""
+                            SELECT m.value ->> 'classification' AS grade, count(*) AS moves
+                            FROM game_analysis a JOIN game g ON g.id = a.game_id, jsonb_array_elements(a.moves) m
+                            WHERE a.game_id IN (:ids)
+                              AND (((m.value ->> 'ply')::int % 2 = 1) = (g.initial_fen IS NULL OR g.initial_fen LIKE '% w %')) = (g.white_id = :u)
+                            GROUP BY 1 ORDER BY 1""")
+                    .param("ids", gameIds).param("u", userId)
+                    .query((rs, n) -> grades.put(rs.getString(1), rs.getInt(2))).list();
+        }
+        return grades;
+    }
+
+    /** Finished tournaments the player took part in, newest first, with where they ended. */
+    private List<Placing> placings(long userId) {
+        List<Placing> placings = new ArrayList<>();
+        for (long id : jdbc.sql("""
+                        SELECT t.id FROM tournament t JOIN tournament_participant p ON p.tournament_id = t.id
+                        WHERE t.status = 'FINISHED' AND p.user_id = ? ORDER BY t.ends_at DESC NULLS LAST, t.id DESC""")
+                .param(userId).query(Long.class).list()) {
+            var tournament = tournamentService.detail(id);
+            // The champion is first even when the points say it is shared.
+            boolean won = tournament.champion() != null && tournament.champion().id() == userId;
+            tournament.standings().stream().filter(row -> row.user().id() == userId).findFirst().ifPresent(row ->
+                    placings.add(new Placing(id, tournament.name(), tournament.format(), won ? 1 : row.rank(), tournament.participants().size(),
+                            tournament.endsAt())));
+        }
+        return placings;
+    }
+
+    /** The honours a player has won, in a fixed order; those not won yet go to {@code goals} with how far they have come. */
+    private List<Badge> badges(long userId, List<PlayerGame> all, List<Placing> placings, List<BadgeGoal> goals) {
         List<Badge> badges = new ArrayList<>();
         int wins = 0;
         int run = 0;
-        boolean streak = false;
-        boolean giantKiller = false;
+        int longest = 0;
+        int giants = 0;
+        int mates = 0;
+        int quickMates = 0;
+        int marathons = 0;
+        int blackWins = 0;
+        int christmas = 0;
         Set<String> ratedCategories = new java.util.HashSet<>();
+        Set<String> openings = new java.util.HashSet<>();
+        Set<Long> beaten = new java.util.HashSet<>();
+        Set<Long> met = new java.util.HashSet<>();
         for (PlayerGame game : all) {
+            met.add(game.opponent());
             if (game.score() == 1.0) {
                 wins++;
                 run++;
+                beaten.add(game.opponent());
+                blackWins += game.white() ? 0 : 1;
+                if (wonByMate(game)) {
+                    mates++;
+                    quickMates += game.plyCount() > 0 && game.plyCount() <= 2 * QUICK_MATE_MOVES ? 1 : 0;
+                }
                 if (game.myRatingBefore() != null && game.opponentRatingBefore() != null
                         && game.opponentRatingBefore() - game.myRatingBefore() >= GIANT_KILLER_GAP) {
-                    giantKiller = true;
+                    giants++;
                 }
             } else {
                 run = 0;
             }
-            streak |= run >= 5;
+            longest = Math.max(longest, run);
+            marathons += game.plyCount() >= 2 * MARATHON_MOVES ? 1 : 0;
+            LocalDate day = game.playedAt().toInstant().atZone(OSLO).toLocalDate();
+            christmas += day.getMonthValue() == 12 && day.getDayOfMonth() >= 24 ? 1 : 0;
             if (game.rated()) {
                 ratedCategories.add(game.category());
             }
+            if (game.openingName() != null) {
+                openings.add(OpeningBook.familyOf(game.openingName()));
+            }
         }
-        add(badges, wins > 0, "FIRST_WIN", "Første seier", "Vant sitt første parti.");
-        add(badges, all.size() >= 10, "TEN_GAMES", "Ti partier", "Har spilt ti partier.");
-        add(badges, all.size() >= 50, "FIFTY_GAMES", "Femti partier", "Har spilt femti partier.");
-        add(badges, streak, "WIN_STREAK_5", "Seiersrekke", "Vant fem partier på rad.");
-        add(badges, giantKiller, "GIANT_KILLER", "Kjempedreper", "Slo en motstander med minst 200 poeng høyere rating.");
-        add(badges, ratedCategories.size() == TimeCategory.values().length, "ALL_ROUNDER", "Allsidig",
-                "Har ratede partier i lyn-, hurtig- og langsjakk.");
         Map<String, Object> analysis = jdbc.sql("""
                         SELECT coalesce(max(CASE WHEN g.white_id = :u THEN a.white_accuracy ELSE a.black_accuracy END), 0) AS best,
                                coalesce(sum(CASE WHEN g.white_id = :u THEN a.white_brilliancies ELSE a.black_brilliancies END), 0) AS brilliant
                         FROM game_analysis a JOIN game g ON g.id = a.game_id
                         WHERE g.status = 'FINISHED' AND (g.white_id = :u OR g.black_id = :u)""")
                 .param("u", userId).query().singleRow();
-        add(badges, ((Number) analysis.get("best")).doubleValue() >= 90, "SHARPSHOOTER", "Skarpskytter",
-                "Spilte et parti med minst 90 % nøyaktighet.");
-        add(badges, ((Number) analysis.get("brilliant")).intValue() > 0, "BRILLIANT", "Briljant", "Fant et briljant trekk.");
-        List<Long> finished = jdbc.sql("""
-                        SELECT t.id FROM tournament t JOIN tournament_participant p ON p.tournament_id = t.id
-                        WHERE t.status = 'FINISHED' AND p.user_id = ?""").param(userId).query(Long.class).list();
-        boolean champion = finished.stream().map(tournamentService::detail)
-                .anyMatch(t -> t.champion() != null && t.champion().id() == userId);
-        add(badges, champion, "TOURNAMENT_WINNER", "Turneringsvinner", "Vant en turnering.");
+        int titles = (int) placings.stream().filter(p -> p.rank() == 1).count();
+        int bestAccuracy = (int) Math.floor(((Number) analysis.get("best")).doubleValue());
+
+        Honours honours = new Honours(badges, goals);
+        honours.add(wins, 1, "FIRST_WIN", "Første seier", "Vinn et parti.");
+        honours.add(all.size(), 10, "TEN_GAMES", "Ti partier", "Spill ti partier.");
+        honours.add(all.size(), 50, "FIFTY_GAMES", "Femti partier", "Spill femti partier.");
+        honours.add(all.size(), 100, "HUNDRED_GAMES", "Hundre partier", "Spill hundre partier.");
+        honours.add(longest, 5, "WIN_STREAK_5", "Seiersrekke", "Vinn fem partier på rad.");
+        honours.add(giants, 1, "GIANT_KILLER", "Kjempedreper", "Slå en motstander med minst 200 poeng høyere rating.");
+        honours.add(ratedCategories.size(), TimeCategory.values().length, "ALL_ROUNDER", "Allsidig",
+                "Spill ratede partier i både lyn-, hurtig- og langsjakk.");
+        honours.add(beaten.size(), Math.max(FAMILY_CHAMPION_MIN, met.size()), "FAMILY_CHAMPION", "Ingen går fri",
+                "Slå alle du har møtt, minst fire ulike motstandere.");
+        honours.add(blackWins, 10, "BLACK_KNIGHT", "Den svarte ridderen", "Vinn ti partier med svarte brikker.");
+        honours.add(mates, 5, "MATE_5", "Mattsetter", "Avslutt fem partier med sjakkmatt.");
+        honours.add(quickMates, 1, "QUICK_MATE", "Lynmatt", "Sett matt innen 15 trekk.");
+        honours.add(marathons, 1, "MARATHON", "Maraton", "Spill et parti på minst 60 trekk.");
+        honours.add(openings.size(), 8, "EXPLORER", "Oppdager", "Spill åtte ulike åpninger.");
+        honours.add(bestAccuracy, 90, "SHARPSHOOTER", "Skarpskytter", "Spill et parti med minst 90 % nøyaktighet.");
+        honours.add(((Number) analysis.get("brilliant")).intValue(), 1, "BRILLIANT", "Briljant", "Finn et briljant trekk.");
+        honours.add(christmas, 1, "CHRISTMAS", "Julesjakk", "Spill et parti i romjulen, fra julaften til nyttårsaften.");
+        honours.add(titles, 1, "TOURNAMENT_WINNER", "Turneringsvinner", "Vinn en turnering.");
         return badges;
     }
 
-    private static void add(List<Badge> badges, boolean earned, String code, String title, String description) {
-        if (earned) {
-            badges.add(new Badge(code, title, description));
+    private record Honours(List<Badge> won, List<BadgeGoal> goals) {
+
+        void add(int have, int goal, String code, String title, String description) {
+            if (have >= goal) {
+                won.add(new Badge(code, title, description));
+            } else {
+                goals.add(new BadgeGoal(code, title, description, have, goal));
+            }
         }
     }
 
@@ -382,7 +466,7 @@ public class StatsService {
     private List<PlayerGame> games(long userId) {
         return jdbc.sql("""
                         SELECT id, category, white_id, black_id, result, rated, white_rating_before, black_rating_before, played_at,
-                               opening_name
+                               opening_name, termination, ply_count
                         FROM game WHERE status = 'FINISHED' AND (white_id = :u OR black_id = :u) ORDER BY played_at, id""")
                 .param("u", userId)
                 .query((rs, row) -> {
@@ -394,7 +478,7 @@ public class StatsService {
                     return new PlayerGame(rs.getLong("id"), rs.getString("category"), white,
                             white ? rs.getLong("black_id") : rs.getLong("white_id"), score, rs.getBoolean("rated"),
                             white ? whiteBefore : blackBefore, white ? blackBefore : whiteBefore, rs.getTimestamp("played_at"),
-                            rs.getString("opening_name"));
+                            rs.getString("opening_name"), rs.getString("termination"), rs.getInt("ply_count"));
                 }).list();
     }
 

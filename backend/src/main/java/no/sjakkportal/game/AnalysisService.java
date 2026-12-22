@@ -7,9 +7,11 @@ import java.math.BigDecimal;
 import java.util.List;
 import java.util.Set;
 import java.util.regex.Pattern;
+import no.sjakkportal.chess.ChessRules;
 import no.sjakkportal.common.error.ChessException;
 import no.sjakkportal.common.error.ErrorCode;
 import no.sjakkportal.common.text.Sanitizer;
+import no.sjakkportal.opening.OpeningBook;
 import no.sjakkportal.security.CurrentUser;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Service;
@@ -37,7 +39,7 @@ public class AnalysisService {
     }
 
     /** Version of the scoring method written to {@code game_analysis.scoring_version}. */
-    public static final int SCORING_VERSION = 2;
+    public static final int SCORING_VERSION = 3;
 
     /** An analysis scored by the server: graded moves, accuracy, loss and counts per side. */
     record Scored(List<MoveAnalysis> moves, BigDecimal whiteAccuracy, BigDecimal blackAccuracy, int whiteAcpl, int blackAcpl,
@@ -54,12 +56,14 @@ public class AnalysisService {
     private final GameRepository games;
     private final JdbcClient jdbc;
     private final ObjectMapper objectMapper;
+    private final OpeningBook book;
 
-    public AnalysisService(GameService gameService, GameRepository games, JdbcClient jdbc, ObjectMapper objectMapper) {
+    public AnalysisService(GameService gameService, GameRepository games, JdbcClient jdbc, ObjectMapper objectMapper, OpeningBook book) {
         this.gameService = gameService;
         this.games = games;
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
+        this.book = book;
     }
 
     @Transactional
@@ -71,7 +75,7 @@ public class AnalysisService {
         validate(payload, game.plyCount);
 
         boolean whiteMovesFirst = game.initialFen == null || game.initialFen.contains(" w ");
-        Scored scored = score(payload.moves(), payload.startCp(), whiteMovesFirst);
+        Scored scored = score(payload.moves(), payload.startCp(), whiteMovesFirst, bookPlies(gameId, game.initialFen));
         int[][] counts = scored.counts();
         String movesJson;
         try {
@@ -107,8 +111,10 @@ public class AnalysisService {
     /**
      * Grades the moves that were not the engine's choice and computes accuracy, loss and counts.
      * Used when saving and when re-scoring stored analyses, so both give the same answer.
+     *
+     * @param bookPlies how many of the first moves are known theory; those are graded BOOK unless they lose something
      */
-    static Scored score(List<MoveAnalysis> moves, Integer startCp, boolean whiteMovesFirst) {
+    static Scored score(List<MoveAnalysis> moves, Integer startCp, boolean whiteMovesFirst, int bookPlies) {
         int[] cps = new int[moves.size() + 1];
         cps[0] = startCp == null ? AccuracyCalculator.INITIAL_CP : startCp;
         for (int i = 0; i < moves.size(); i++) {
@@ -120,9 +126,11 @@ public class AnalysisService {
         for (int i = 0; i < moves.size(); i++) {
             MoveAnalysis move = moves.get(i);
             boolean whiteMoved = (move.ply() % 2 == 1) == whiteMovesFirst;
-            String grade = AccuracyCalculator.ENGINE_CHOICE_GRADES.contains(move.classification())
-                    ? move.classification()
-                    : AccuracyCalculator.grade(cps[i], cps[i + 1], whiteMoved);
+            String byDrop = AccuracyCalculator.grade(cps[i], cps[i + 1], whiteMoved);
+            String grade = AccuracyCalculator.ENGINE_CHOICE_GRADES.contains(move.classification()) ? move.classification() : byDrop;
+            if (i < bookPlies && (byDrop.equals("EXCELLENT") || byDrop.equals("GOOD"))) {
+                grade = "BOOK";
+            }
             graded.add(new MoveAnalysis(move.ply(), move.cp(), move.mate(), move.best(), grade));
             int column = switch (grade) {
                 case "BRILLIANT" -> 0;
@@ -137,6 +145,16 @@ public class AnalysisService {
         }
         AccuracyCalculator.Score score = AccuracyCalculator.score(cps, whiteMovesFirst);
         return new Scored(graded, percent(score.white()), percent(score.black()), score.whiteAcpl(), score.blackAcpl(), counts);
+    }
+
+    /** How many moves from the start the game followed a named opening line. */
+    int bookPlies(long gameId, String initialFen) {
+        if (initialFen != null && !initialFen.equals(ChessRules.START_FEN)) {
+            return 0;
+        }
+        List<String> fens = jdbc.sql("SELECT fen_after FROM game_move WHERE game_id = ? ORDER BY ply LIMIT ?")
+                .params(gameId, OpeningBook.PLIES_TO_READ).query(String.class).list();
+        return book.classify(fens).map(OpeningBook.Match::ply).orElse(0);
     }
 
     private static BigDecimal percent(Double value) {

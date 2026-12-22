@@ -24,10 +24,10 @@ export function PlayerClock({ clock, side, size = 'md' }: { clock: ServerClock |
   const text = size === 'xl' ? 'text-5xl sm:text-6xl portrait:text-4xl' : 'text-2xl';
   return (
     <span role="timer" aria-label={`${side === 'WHITE' ? 'Hvits' : 'Svarts'} klokke${running ? ', går' : ''}`}
-      className={`inline-flex items-center gap-2 rounded-md px-3 py-1 font-extrabold tabular ${text} ${
-        running ? 'bg-birch text-ink' : 'bg-transparent opacity-80'}`}>
+      className={`inline-flex items-center gap-2 shrink-0 rounded-lg px-3 py-1 font-extrabold tabular ${text} ${
+        running ? 'bg-birch text-ink' : 'bg-table-deep/50 text-ivory/80'}`}>
       {running && <span aria-hidden className="h-2.5 w-2.5 rounded-full bg-berry" />}
-      <span className={low ? 'text-berry' : ''}>{formatClock(ms)}</span>
+      <span className={low ? (running ? 'text-berry' : 'text-coral') : ''}>{formatClock(ms)}</span>
     </span>
   );
 }

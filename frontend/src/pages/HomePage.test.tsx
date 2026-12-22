@@ -11,7 +11,7 @@ afterEach(() => vi.restoreAllMocks());
 const base = [
   ['/api/tv', makeTv()],
   ['/api/games/pending', []],
-  ['/api/games?limit=8', [makeListItem({ id: 31, result: 'WHITE_WIN', whiteRatingDelta: 12, blackRatingDelta: -12 })]],
+  ['/api/games?limit=6', [makeListItem({ id: 31, result: 'WHITE_WIN', whiteRatingDelta: 12, blackRatingDelta: -12 })]],
   ['/api/tournaments', [makeTournamentSummary(), makeTournamentSummary({ id: 6, name: 'Gammel cup', status: 'FINISHED' })]],
   [/^\/api\/leaderboard/, leaderboard],
 ] as [string | RegExp, unknown][];
@@ -26,7 +26,7 @@ describe('HomePage', () => {
     expect(screen.getByRole('link', { name: 'Følg partiet' })).toHaveAttribute('href', '/matches/17');
     const rangering = screen.getByRole('region', { name: 'Rangering' });
     expect(within(rangering).getByText('1320')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Julecupen' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Julecupen/ })).toBeInTheDocument();
     expect(screen.queryByText('Gammel cup')).toBeNull();
     expect(screen.getByText('+12')).toBeInTheDocument();
   });
@@ -37,7 +37,7 @@ describe('HomePage', () => {
     await screen.findByText('Spilles nå');
     act(() => emit('/topic/tv', makeTv({ game: makeGame({ status: 'FINISHED', result: 'BLACK_WIN' }), reason: 'RECENT' })));
     expect(screen.getByText('Siste parti')).toBeInTheDocument();
-    expect(screen.getByText(/endte 0–1/)).toBeInTheDocument();
+    expect(screen.getAllByText('0–1').length).toBeGreaterThan(0);
     expect(screen.getByRole('link', { name: 'Se gjennom partiet' })).toBeInTheDocument();
   });
 
@@ -48,7 +48,7 @@ describe('HomePage', () => {
     api.get.mockClear();
     await act(async () => resync());
     const asked = api.get.mock.calls.map(([path]) => path);
-    expect(asked).toEqual(expect.arrayContaining(['/api/tv', '/api/games/pending', '/api/games?limit=8']));
+    expect(asked).toEqual(expect.arrayContaining(['/api/tv', '/api/games/pending', '/api/games?limit=6']));
   });
 
   it('calls a game that just ended the last game', async () => {
@@ -59,7 +59,7 @@ describe('HomePage', () => {
   });
 
   it('invites the first game when there is nothing yet', async () => {
-    mockApi({ get: [['/api/tv', makeTv({ game: null, reason: null })], ['/api/games/pending', []], ['/api/games?limit=8', []],
+    mockApi({ get: [['/api/tv', makeTv({ game: null, reason: null })], ['/api/games/pending', []], ['/api/games?limit=6', []],
       ['/api/tournaments', []], [/^\/api\/leaderboard/, []]] });
     renderPage(<HomePage />, { url: '/' });
     expect(await screen.findByText('Brettet står klart')).toBeInTheDocument();
@@ -85,5 +85,13 @@ describe('HomePage', () => {
     expect(api.post).toHaveBeenCalledWith('/api/games/50/confirm', {});
     expect(api.get.mock.calls.filter(([p]) => p === '/api/games/pending').length).toBeGreaterThan(1);
     expect(kari.id).toBe(2);
+  });
+
+  it('works with a server from before tournaments listed their players', async () => {
+    const { players, champion, totalRounds, currentRound, ...old } = makeTournamentSummary();
+    expect([players, champion, totalRounds, currentRound]).toHaveLength(4);
+    mockApi({ get: [['/api/tournaments', [old]], ...base.filter(([p]) => p !== '/api/tournaments')] });
+    renderPage(<HomePage />, { url: '/' });
+    expect(await screen.findByRole('link', { name: /Julecupen/ })).toBeInTheDocument();
   });
 });

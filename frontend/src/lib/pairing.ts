@@ -11,6 +11,7 @@ const TIE_BREAK_LABEL: Record<string, string> = { PLAYOFF: 'Lynomspill', ARMAGED
  * and only once the match is decided.
  */
 export function pairingLabel(pairing: Pairing): string {
+  if (pairing.walkover) return pairing.result === 'UNPLAYED' ? 'Ikke spilt' : 'Walkover';
   const game = pairing.currentGame;
   if (!game) return '';
   if (pairing.games.length > 1) {

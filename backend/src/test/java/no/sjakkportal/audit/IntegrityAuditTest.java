@@ -372,7 +372,9 @@ class IntegrityAuditTest extends ApiIntegrationTest {
             postAs(olaT, "/api/tournaments/" + t + "/join", null);
             postAs(admin, "/api/tournaments/" + t + "/start", null);
             assertThat(code(postAs(perT, "/api/tournaments/" + t + "/join", null))).isEqualTo(ErrorCode.TOURNAMENT_INVALID_STATE.code());
-            assertThat(code(postAs(kariT, "/api/tournaments/" + t + "/leave", null))).isEqualTo(ErrorCode.TOURNAMENT_INVALID_STATE.code());
+            // Leaving is still possible, but it is a withdrawal now: the player stays on the list.
+            assertThat(postAs(kariT, "/api/tournaments/" + t + "/leave", null).getResponse().getStatus()).isEqualTo(200);
+            assertThat(detail(t).get("participants")).hasSize(2);
         }
 
         @Test

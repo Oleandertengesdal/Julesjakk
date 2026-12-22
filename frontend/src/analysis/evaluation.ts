@@ -9,12 +9,14 @@ import type { Score } from './uci';
  * so the numbers feel familiar to anyone who uses Lichess.
  */
 
-export type Classification = 'BRILLIANT' | 'BEST' | 'EXCELLENT' | 'GOOD' | 'INACCURACY' | 'MISTAKE' | 'BLUNDER';
+export type Classification = 'BRILLIANT' | 'GREAT' | 'BEST' | 'EXCELLENT' | 'GOOD' | 'INACCURACY' | 'MISTAKE' | 'BLUNDER';
 
 export interface PositionEval {
   score: Score;
   /** Engine's best move in this position, or null when the game is over. */
   best: string | null;
+  /** How the engine's second choice scores; null when there is only one move, undefined when it was not asked. */
+  second?: Score | null;
 }
 
 export interface MoveInput {
@@ -70,21 +72,37 @@ interface ClassifyInput {
   bestUci: string | null;
   before: Score;
   after: Score;
+  /** What the engine's second choice would have led to. */
+  second?: Score | null;
+  /** The move just before this one, to tell a recapture from a find. */
+  previousUci?: string;
 }
+
+/** A second choice this much worse (in points of winning chance) makes the best move the only good one. */
+const ONLY_MOVE_GAP = 10;
+/** Winning this clearly whatever you play: nothing left to be brilliant about. */
+const ALREADY_WON = 92;
 
 /**
  * Grades a move by the winning chance the mover gave away, on the same capped scale as accuracy
- * (and with Lichess's thresholds: 5, 10 and 15 points). "Brilliant" is a heuristic: the engine's own
- * choice, putting a non-pawn piece where the opponent can take it for less, without spoiling the position.
+ * (and with Lichess's thresholds: 5, 10 and 15 points). The engine's own choice is "best", and two kinds of
+ * best move get more: "brilliant" really gives material away and still stands well, in a game that was not
+ * already won; "great" is the only good move there was, and not just taking back.
  */
-export function classifyMove({ fenBefore, uci, bestUci, before, after }: ClassifyInput): Classification {
+export function classifyMove({ fenBefore, uci, bestUci, before, after, second, previousUci }: ClassifyInput): Classification {
   const mover = fenBefore.split(' ')[1] === 'b' ? 'b' : 'w';
-  const winBefore = mover === 'w' ? winChance(centipawns(before)) : 100 - winChance(centipawns(before));
-  const winAfter = mover === 'w' ? winChance(centipawns(after)) : 100 - winChance(centipawns(after));
-  if (bestUci !== null && uci === bestUci) {
-    return isSacrifice(fenBefore, uci) && winAfter >= 50 ? 'BRILLIANT' : 'BEST';
-  }
-  return gradeByDrop(winBefore - winAfter);
+  const forMover = (score: Score) => (mover === 'w' ? winChance(centipawns(score)) : 100 - winChance(centipawns(score)));
+  const winBefore = forMover(before);
+  const winAfter = forMover(after);
+  if (bestUci === null || uci !== bestUci) return gradeByDrop(winBefore - winAfter);
+  if (second === null) return 'BEST'; // the only legal move
+  if ('mate' in after && after.mate === 0) return 'BEST'; // checkmate says it all by itself
+  const winOtherwise = second === undefined ? undefined : forMover(second);
+  if (winOtherwise !== undefined && winOtherwise >= ALREADY_WON) return 'BEST';
+  if (winAfter >= 50 && isSacrifice(fenBefore, uci)) return 'BRILLIANT';
+  const takesBack = previousUci !== undefined && previousUci.slice(2, 4) === uci.slice(2, 4);
+  if (winOtherwise !== undefined && !takesBack && winAfter >= 40 && winBefore - winOtherwise >= ONLY_MOVE_GAP) return 'GREAT';
+  return 'BEST';
 }
 
 /** The grade of a move that was not the engine's choice, from the winning chance it gave away. */
@@ -96,19 +114,29 @@ export function gradeByDrop(drop: number): Classification {
   return 'EXCELLENT';
 }
 
+/** What the side to move wins by taking on a square, when both sides keep taking with their cheapest piece as long as it pays. */
+function exchange(chess: Chess, square: Square): number {
+  const target = chess.get(square);
+  if (!target) return 0;
+  const cheapest = chess.moves({ verbose: true }).filter((m) => m.to === square && m.captured)
+    .sort((a, b) => PIECE_VALUE[a.piece] - PIECE_VALUE[b.piece])[0];
+  if (!cheapest) return 0;
+  chess.move(cheapest.san);
+  const gain = PIECE_VALUE[target.type] - exchange(chess, square);
+  chess.undo();
+  return Math.max(0, gain);
+}
+
+/**
+ * Whether the move puts a piece (not a pawn) where the opponent can win it for clearly less than it is
+ * worth. A defended knight attacked by a queen is no sacrifice, and neither is an even trade.
+ */
 function isSacrifice(fenBefore: string, uci: string): boolean {
   try {
     const chess = new Chess(fenBefore);
-    const from = uci.slice(0, 2) as Square;
-    const to = uci.slice(2, 4) as Square;
-    const piece = chess.get(from);
-    if (!piece || piece.type === 'p' || piece.type === 'k') return false;
-    const captured = chess.get(to);
-    const move = chess.move({ from, to, promotion: uci.length > 4 ? uci[4] : undefined });
-    if (!move) return false;
-    const opponent = piece.color === 'w' ? 'b' : 'w';
-    const capturedValue = captured ? PIECE_VALUE[captured.type] : 0;
-    return chess.isAttacked(to, opponent) && PIECE_VALUE[piece.type] > capturedValue + 1;
+    const move = chess.move({ from: uci.slice(0, 2), to: uci.slice(2, 4), promotion: uci.length > 4 ? uci[4] : undefined });
+    if (move.piece === 'p' || move.piece === 'k') return false;
+    return exchange(chess, move.to) - (move.captured ? PIECE_VALUE[move.captured] : 0) >= 2;
   } catch {
     return false;
   }
@@ -131,7 +159,8 @@ export function summarize(evals: PositionEval[], moves: MoveInput[], depth: numb
       cp: 'cp' in after.score ? after.score.cp : null,
       mate: 'mate' in after.score ? after.score.mate : null,
       best: before.best,
-      classification: classifyMove({ fenBefore: move.fenBefore, uci: move.uci, bestUci: before.best, before: before.score, after: after.score }),
+      classification: classifyMove({ fenBefore: move.fenBefore, uci: move.uci, bestUci: before.best, before: before.score, after: after.score,
+        second: before.second, previousUci: moves[index - 1]?.uci }),
     };
   });
   const standardStart = moves.length === 0 || moves[0].fenBefore === START_FEN;

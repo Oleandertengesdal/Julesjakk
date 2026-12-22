@@ -26,6 +26,9 @@ import org.springframework.stereotype.Component;
 @Component
 public class OpeningBook {
 
+    /** The longest line in the book is well under this; deeper moves can't change the name. */
+    public static final int PLIES_TO_READ = 60;
+
     /** A named position. {@code ply} is how deep in the game it was found. */
     public record Match(String eco, String name, int ply) {
     }

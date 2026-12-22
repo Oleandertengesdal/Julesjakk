@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { confirmDialog } from '../lib/dialogs';
 import type { User } from '../lib/types';
 import { Button } from './ui';
 
@@ -15,8 +16,10 @@ export function AccessList({ users, currentUserId, onToggle }: Props) {
 
   async function toggle(account: User) {
     const enable = !account.enabled;
-    if (!enable && !window.confirm(`Deaktivere ${account.displayName}? Spilleren logges ut overalt og kan ikke logge inn igjen før kontoen aktiveres.`)) {
-      return;
+    if (!enable) {
+      const yes = await confirmDialog({ title: `Deaktivere ${account.displayName}?`, action: 'Deaktiver', danger: true,
+        body: 'Spilleren logges ut overalt og kan ikke logge inn igjen før kontoen aktiveres.' });
+      if (!yes) return;
     }
     setBusy(account.id);
     try {
@@ -27,14 +30,14 @@ export function AccessList({ users, currentUserId, onToggle }: Props) {
   }
 
   return (
-    <ul className="divide-y divide-mist rounded-lg border border-mist bg-white">
+    <ul className="well ruled">
       {accounts.map((account) => (
         <li key={account.id} className="flex items-center justify-between gap-4 px-4 py-3">
           <div>
             <p className="font-semibold">{account.displayName}</p>
-            <p className="text-sm text-slate">
+            <p className="text-sm text-sage">
               {account.role === 'ADMIN' ? 'Administrator' : 'Spiller'}
-              {!account.enabled && <span className="ml-2 font-semibold text-berry">Deaktivert</span>}
+              {!account.enabled && <span className="ml-2 font-semibold text-coral">Deaktivert</span>}
             </p>
           </div>
           <Button aria-label={`${account.enabled ? 'Deaktiver' : 'Aktiver'} ${account.displayName}`}

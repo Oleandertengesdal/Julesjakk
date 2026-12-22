@@ -29,11 +29,11 @@ The interface is in Norwegian (bokmål); code and documentation are in English.
 - **Analysis**:
   - Stockfish 19 (WebAssembly) runs in a Web Worker on the viewer's device.
   - The analysis gives each player's accuracy (computed exactly as on Lichess) and an estimated playing
-    strength for the game. It also grades every move (brilliant → blunder) and shows the turning points
-    and an evaluation graph ([how](docs/ARCHITECTURE.md#accuracy-and-estimated-rating)).
-  - Every mistake gets a short explanation and a green arrow for the better move.
-  - Drag pieces on a finished game's board to try your own variations, with Stockfish's verdict at once.
-  - The *Motor* tab on live and finished games shows Stockfish's top three lines as the game goes on.
+    strength for the game. It also grades every move (brilliant → blunder), shows the grade on the board
+    and draws an evaluation graph you can tap ([how](docs/ARCHITECTURE.md#accuracy-and-estimated-rating)).
+  - Every mistake gets a short explanation and a green arrow for the better move, which one tap plays on the board.
+  - Drag or tap pieces on a finished game's board to try your own variations, with Stockfish's verdict at once.
+  - The *Stockfish* switch on live and finished games shows its top three lines as the game goes on.
     The two players don't see it during their own live game; spectators and admins do.
   - It is saved, so each game only needs analysing once.
 - **TV mode** (`/tv`): a full-screen board for the living room that follows the live game over WebSocket,
@@ -41,6 +41,7 @@ The interface is in Norwegian (bokmål); code and documentation are in English.
 - **Tournaments**:
   - Formats: round-robin (single or double), Swiss, single and double elimination, and arena.
   - Draws in knockout games are settled by a per-tournament rule: replay, a blitz playoff with armageddon, or straight armageddon (White 5 min, Black 4 min; a draw sends Black through).
+  - Someone has to go home early? They leave, their remaining games become walkovers without rating changes, and the round goes on.
 - **Leaderboard** (*Toppliste*): a podium and the full table per time category, with each player's
   win-draw-loss record, form and rating change over 30 days, plus family records such as the longest
   winning streak, the month's biggest climber and the most accurate player.
@@ -51,7 +52,7 @@ The interface is in Norwegian (bokmål); code and documentation are in English.
   - Rating history and head-to-head records.
   - A short summary in plain words on each profile, results against each family member, and
     favourite openings as White and as Black.
-  - A matchup forecast from the Elo model, current streaks, and badges.
+  - A matchup forecast from the Elo model, current streaks, medals won and still to win, and tournament placings.
 - **Import**: games between family members from Lichess or Chess.com links, for analysis (unrated).
 - **Accounts**:
   - Invite codes (no open sign-up) and short-lived refresh-token sessions with reuse detection.
@@ -67,7 +68,7 @@ The screenshots show a seeded family with three months of games. The interface t
 | | |
 |---|---|
 | ![Home page with the live game, results waiting for confirmation and leaderboards](docs/images/home.png) | ![A finished game with Stockfish analysis: accuracy, move grades, turning points and the evaluation graph](docs/images/game-analysis.png) |
-| **Home.** The live game, results waiting for you, recent games and leaderboards per category | **Analysis.** Stockfish in the browser: accuracy per player, a grade for every move, turning points and the evaluation graph |
+| **Home.** The live game, results waiting for you, recent games and leaderboards per category | **Analysis.** Stockfish in the browser: accuracy per player, a grade for every move and the evaluation graph |
 | ![Registering a game: players, result, time control and category](docs/images/register-game.png) | ![A game being entered move by move](docs/images/live-game.png) |
 | **Register a game.** Result only, a pasted PGN, or the moves entered as you play. The time control decides the rating category | **Live game.** Moves are checked on the server and sent to every viewer at once. Below the board: the head-to-head record |
 | ![Player profile with ratings per category, rating history, results and badges](docs/images/player-profile.png) | ![Swiss tournament standings with tie-breaks and rounds](docs/images/tournament-swiss.png) |

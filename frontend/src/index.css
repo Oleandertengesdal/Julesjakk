@@ -1,30 +1,36 @@
 @import "tailwindcss";
 
 /*
- * "Hytta": a chess evening in the cabin. Green felt for structure, walnut and birch for the board,
- * brass for rules and honours, scoresheet paper for pages. Lingonberry only for "live" and losses,
- * moss only for gains. The older names (spruce, snow, …) are kept so every page follows the palette.
+ * "Bordet": the whole site is the green table the board stands on. Deep green for the room, lighter
+ * greens for what lies on it, ivory for text like the white pieces, brass for the main action and for
+ * honours. Lingonberry is only for "live" and losses, mint only for gains, ice blue only for the engine.
  */
 @theme {
-  --color-felt: #1f4d3a;
-  --color-felt-deep: #163a2c;
-  --color-spruce: #1f4d3a;          /* felt: headings, primary actions, selected states */
-  --color-spruce-2: #286049;
-  --color-spruce-3: #163a2c;        /* deep felt: the header */
-  --color-snow: #f6f1e6;            /* paper */
-  --color-card: #fcf9f2;            /* a sheet on the paper */
-  --color-birch: #e9d9b4;
-  --color-walnut: #5b3a24;
-  --color-brass: #b8893b;
-  --color-brass-dark: #8c6420;
-  --color-berry: #a8323e;
-  --color-berry-dark: #84262f;
-  --color-moss: #2f6b45;
-  --color-ink: #2a2118;
-  --color-slate: #6b5e50;
-  --color-mist: #e2d7c2;            /* rules and borders on paper */
+  --color-table: #0f3528;          /* the page */
+  --color-table-deep: #0a271d;     /* header, footer, wells */
+  --color-panel: #164636;          /* something lying on the table */
+  --color-raise: #1f5945;          /* inputs, hovered rows, second layer */
+  --color-raise-2: #296d55;
+  --color-line: #2c6751;           /* rules and borders */
+  --color-ivory: #faf3e2;          /* text */
+  --color-sage: #b7d2c4;           /* secondary text */
+  --color-ink: #1c150c;            /* text on brass, birch and ivory */
+  --color-brass: #ecbb52;
+  --color-brass-deep: #a9761a;
+  --color-birch: #ecdcb8;
+  --color-walnut: #8a6244;
+  --color-walnut-deep: #4a2f1d;
+  --color-berry: #c43549;          /* fills, with white text */
+  --color-berry-deep: #8f2233;
+  --color-coral: #ff9a9e;          /* the same red as text on green */
+  --color-mint: #8ce0b0;
+  --color-win: #2f9562;
+  --color-ice: #93cdf5;
+  --color-ice-deep: #2b73a8;
   --font-sans: "Atkinson Hyperlegible Next", system-ui, -apple-system, "Segoe UI", sans-serif;
-  --font-display: "Zilla Slab", Georgia, serif;
+  --font-display: "Schibsted Grotesk", "Atkinson Hyperlegible Next", system-ui, sans-serif;
+  --ease-out-back: cubic-bezier(0.34, 1.56, 0.64, 1);
+  --ease-settle: cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 @layer base {
@@ -32,39 +38,102 @@
     /* 18 px text, and everything sized in rem grows with it: easier for older eyes, roomier for thumbs. */
     font-size: 112.5%;
     font-family: var(--font-sans);
-    background: var(--color-snow);
-    color: var(--color-ink);
+    color-scheme: dark;
+    background: var(--color-table);
+    color: var(--color-ivory);
     -webkit-font-smoothing: antialiased;
     text-rendering: optimizeLegibility;
+    -webkit-tap-highlight-color: transparent;
   }
   body {
     min-height: 100dvh;
     font-size: 1rem;
-    line-height: 1.55;
+    line-height: 1.5;
+    /* Baize: two faint cross-hatches, with the lamp over the middle of the table. */
+    background-color: var(--color-table);
+    background-image:
+      radial-gradient(90rem 46rem at 50% -10rem, rgb(80 170 125 / 0.28), transparent 70%),
+      repeating-linear-gradient(45deg, rgb(255 255 255 / 0.014) 0 2px, transparent 2px 5px),
+      repeating-linear-gradient(-45deg, rgb(0 0 0 / 0.045) 0 2px, transparent 2px 6px);
+    background-attachment: scroll;
   }
   h1, h2, h3 {
     hyphens: auto;
     overflow-wrap: anywhere;
     font-family: var(--font-display);
-    font-weight: 700;
-    line-height: 1.12;
+    font-weight: 800;
+    line-height: 1.08;
+    letter-spacing: -0.015em;
     text-wrap: balance;
   }
-  /* Dark brass on paper and light birch on the green and dark surfaces: at least 3:1 either way. */
-  :focus-visible {
-    outline: 3px solid var(--color-brass-dark);
-    outline-offset: 2px;
-    border-radius: 3px;
+  /* A long name must wrap or be cut, never push the page wider than the phone. */
+  :where(.grid) > * {
+    min-width: 0;
   }
-  /* The ring sits just outside the element, so what counts is the surface around it. */
-  :where(.felt, .bg-felt, .bg-felt-deep, .bg-spruce, .bg-spruce-2, .bg-spruce-3, .bg-walnut, .bg-ink, .bg-berry, .bg-moss) :focus-visible {
-    outline-color: var(--color-birch);
+  button, select, summary, label[data-press], [role="button"] {
+    cursor: pointer;
+  }
+  button:disabled, select:disabled {
+    cursor: not-allowed;
+  }
+  option {
+    background: var(--color-panel);
+    color: var(--color-ivory);
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-brass);
+    outline-offset: 3px;
+    border-radius: 6px;
+  }
+  /* On brass and ivory surfaces a brass ring would vanish. */
+  :where(.bg-brass, .bg-birch, .bg-ivory) :focus-visible {
+    outline-color: var(--color-ink);
   }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after {
       animation-duration: 0.01ms !important;
+      animation-delay: 0s !important;
       transition-duration: 0.01ms !important;
     }
+    ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) {
+      animation: none !important;
+    }
+  }
+}
+
+@layer components {
+  /* A panel lying on the table: lit along its upper edge, with a short shadow under it. */
+  .panel {
+    background-color: var(--color-panel);
+    border-radius: 1rem;
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.08), 0 1px 0 rgb(0 0 0 / 0.25), 0 10px 24px -12px rgb(0 0 0 / 0.5);
+  }
+  /* A hollow in the table, for things that sit in something else. */
+  .well {
+    background-color: rgb(4 24 17 / 0.42);
+    border-radius: 0.75rem;
+    box-shadow: inset 0 2px 5px rgb(0 0 0 / 0.35);
+  }
+  /* Rows with a fine rule between them. */
+  .ruled > * + * {
+    border-top: 1px solid var(--color-line);
+  }
+  /* A link or button that answers the finger: it sinks a little when pressed. */
+  .press {
+    transition: transform 120ms var(--ease-settle), background-color 140ms, box-shadow 140ms, border-color 140ms, color 140ms;
+  }
+  .press:active:not(:disabled) {
+    transform: translateY(2px) scale(0.985);
+  }
+  .key {
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.35), 0 3px 0 var(--key-edge, rgb(0 0 0 / 0.35)), 0 8px 16px -8px rgb(0 0 0 / 0.6);
+  }
+  .key:active:not(:disabled) {
+    transform: translateY(3px);
+    box-shadow: inset 0 1px 0 rgb(255 255 255 / 0.25), 0 0 0 var(--key-edge, rgb(0 0 0 / 0.35)), 0 2px 6px -2px rgb(0 0 0 / 0.6);
+  }
+  .key:disabled {
+    box-shadow: none;
   }
 }
 
@@ -72,28 +141,78 @@
   .tabular {
     font-variant-numeric: tabular-nums;
   }
-  /* Slab numerals for ratings, scores and big counts. */
   .font-display {
     font-family: var(--font-display);
     font-variant-numeric: tabular-nums lining-nums;
-  }
-  /* Green baize: two faint cross-hatches over the felt colour, the table the board stands on. */
-  .felt {
-    background-color: var(--color-felt);
-    background-image:
-      repeating-linear-gradient(45deg, rgb(255 255 255 / 0.025) 0 2px, transparent 2px 5px),
-      repeating-linear-gradient(-45deg, rgb(0 0 0 / 0.05) 0 2px, transparent 2px 6px);
-  }
-  /* A scoresheet: faint ruled lines every row. */
-  .ruled > * + * {
-    border-top: 1px solid var(--color-mist);
+    letter-spacing: -0.02em;
   }
 }
+
+/* --- Motion that says something happened ------------------------------------------------------- */
 
 @keyframes live-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.35; }
 }
-.live-dot {
-  animation: live-pulse 1.6s ease-in-out infinite;
+.live-dot { animation: live-pulse 1.6s ease-in-out infinite; }
+
+/* A grade lands on the board. */
+@keyframes badge-pop {
+  0% { transform: translate(50%, -50%) scale(0); }
+  100% { transform: translate(50%, -50%) scale(1); }
 }
+.badge-pop { animation: badge-pop 260ms var(--ease-out-back) both; }
+
+@keyframes brilliant-ring {
+  0% { opacity: 0.9; transform: scale(0.6); }
+  100% { opacity: 0; transform: scale(2.6); }
+}
+.brilliant-ring { animation: brilliant-ring 700ms 120ms ease-out both; }
+
+/* A dialog or sheet arriving, a message coming up from the edge. */
+@keyframes rise {
+  from { opacity: 0; transform: translateY(14px) scale(0.98); }
+  to { opacity: 1; transform: none; }
+}
+.rise { animation: rise 220ms var(--ease-settle) both; }
+@keyframes sheet-up {
+  from { transform: translateY(100%); }
+  to { transform: none; }
+}
+.sheet-up { animation: sheet-up 280ms var(--ease-settle) both; }
+@keyframes veil {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+.veil { animation: veil 160ms ease-out both; }
+
+/* Bars and podiums grow to their value once, when they first appear. */
+@keyframes grow-x {
+  from { transform: scaleX(0); }
+}
+.grow-x { transform-origin: left; animation: grow-x 600ms var(--ease-settle) both; }
+@keyframes grow-y {
+  from { transform: scaleY(0); }
+}
+.grow-y { transform-origin: bottom; animation: grow-y 620ms var(--ease-settle) both; }
+
+/* Waiting: a knight's row of squares lighting up one after the other. */
+@keyframes square-step {
+  0%, 70%, 100% { background-color: var(--color-raise); }
+  20% { background-color: var(--color-brass); }
+}
+.square-step { animation: square-step 1.2s ease-in-out infinite; }
+
+/* The winner's confetti: once, then gone. */
+@keyframes confetti-fall {
+  0% { transform: translate3d(0, -12vh, 0) rotate(0); opacity: 1; }
+  80% { opacity: 1; }
+  100% { transform: translate3d(var(--drift), 96vh, 0) rotate(var(--spin)); opacity: 0; }
+}
+.confetti { animation: confetti-fall var(--fall) var(--wait) cubic-bezier(0.3, 0.2, 0.6, 1) both; }
+
+/* Going from page to page: a short crossfade, with the header standing still. */
+@view-transition { navigation: none; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: 150ms; }
+.site-header { view-transition-name: site-header; }
+.phone-bar { view-transition-name: phone-bar; }

@@ -52,12 +52,12 @@ export function makeTv(extra: Partial<TvState> = {}): TvState {
 
 export function makeTournamentSummary(extra: Partial<TournamentSummary> = {}): TournamentSummary {
   return { id: 5, name: 'Julecupen', format: 'ROUND_ROBIN', status: 'ACTIVE', category: 'RAPID', timeControl: '15+10', participantCount: 4,
-    startsAt: null, endsAt: null, createdAt: '2026-11-01T10:00:00Z', ...extra };
+    startsAt: null, endsAt: null, createdAt: '2026-11-01T10:00:00Z', totalRounds: 3, currentRound: 2, players: [kari, ola, per, adminRef], champion: null, ...extra };
 }
 
 export function makeStanding(rank: number, user: PlayerRef, score: number, extra: Partial<Standing> = {}): Standing {
   return { rank, user, score, played: 2, wins: Math.floor(score), draws: score % 1 ? 1 : 0, losses: 0, headToHead: 0, buchholz: 1.5,
-    sonnebornBerger: 0.75, streak: 0, onFire: false, eliminated: false, ...extra };
+    sonnebornBerger: 0.75, streak: 0, onFire: false, eliminated: false, withdrawn: false, ...extra };
 }
 
 export function makeTournament(extra: Partial<Tournament> = {}): Tournament {
@@ -65,9 +65,9 @@ export function makeTournament(extra: Partial<Tournament> = {}): Tournament {
     id: 5, name: 'Julecupen', description: 'Alle mot alle i romjula.', format: 'ROUND_ROBIN', status: 'ACTIVE', category: 'RAPID',
     timeControl: '15+10', rated: true, drawResolution: null, totalRounds: 1, currentRound: 1, startsAt: null, endsAt: null,
     createdAt: '2026-11-01T10:00:00Z',
-    participants: [{ id: 1, user: kari, seed: 1, seedRating: 1320 }, { id: 2, user: ola, seed: 2, seedRating: 1250 }],
+    participants: [{ id: 1, user: kari, seed: 1, seedRating: 1320, withdrawn: false }, { id: 2, user: ola, seed: 2, seedRating: 1250, withdrawn: false }],
     rounds: [{ id: 1, bracket: 'MAIN', number: 1, status: 'ACTIVE', pairings: [{ id: 11, board: 1, white: kari, black: ola, bye: false,
-      result: null, advancing: null, currentGame: { id: 40, status: 'SCHEDULED', stage: 'MAIN', category: 'RAPID', rated: true, white: kari,
+      result: null, advancing: null, walkover: false, currentGame: { id: 40, status: 'SCHEDULED', stage: 'MAIN', category: 'RAPID', rated: true, white: kari,
         black: ola, playedAt: '2026-11-20T18:00:00Z' }, games: [] }] }],
     standings: [makeStanding(1, kari, 0, { played: 0 }), makeStanding(2, ola, 0, { played: 0 })],
     bracket: null, champion: null, ...extra,
@@ -87,7 +87,11 @@ export function makeStats(extra: Partial<PlayerStats> = {}): PlayerStats {
     opponents: [{ user: ola, games: 8, wins: 5, draws: 1, losses: 2 }, { user: per, games: 4, wins: 2, draws: 1, losses: 1 }],
     bestWin: { opponent: ola, opponentRating: 1290, gameId: 17, playedAt: '2026-11-12T18:00:00Z' },
     openingsAsWhite: [{ family: 'Italian Game', games: 4, wins: 3, draws: 0, losses: 1 }, { family: 'Grob Opening', games: 1, wins: 0, draws: 0, losses: 1 }],
-    openingsAsBlack: [{ family: 'Sicilian Defense', games: 3, wins: 1, draws: 1, losses: 1 }], ...extra,
+    openingsAsBlack: [{ family: 'Sicilian Defense', games: 3, wins: 1, draws: 1, losses: 1 }],
+    badgeGoals: [{ code: 'FIFTY_GAMES', title: 'Femti partier', description: 'Spill femti partier.', have: 12, goal: 50 },
+      { code: 'TOURNAMENT_WINNER', title: 'Turneringsvinner', description: 'Vinn en turnering.', have: 0, goal: 1 }],
+    placings: [{ tournamentId: 5, name: 'Julecupen', format: 'ROUND_ROBIN', rank: 2, players: 4, endedAt: '2026-11-15T18:00:00Z' }],
+    moveGrades: { BRILLIANT: 2, GREAT: 5, BEST: 61, BLUNDER: 4 }, checkmates: 3, ...extra,
   };
 }
 

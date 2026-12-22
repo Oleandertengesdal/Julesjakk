@@ -1,9 +1,10 @@
-import { render } from '@testing-library/react';
+import { render, screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import type { ReactElement } from 'react';
 import { MemoryRouter, Route, Routes, useLocation } from 'react-router';
 import { vi } from 'vitest';
 import { api, ApiError } from '../lib/api';
+import { DialogHost, ToastHost } from '../components/Dialogs';
 import { AuthContext, type AuthState } from '../lib/auth';
 import type { User } from '../lib/types';
 import { kariUser } from './fixtures';
@@ -55,10 +56,19 @@ export function renderPage(element: ReactElement, { url, route, user = kariUser,
           <Route path={route ?? url.split('?')[0]} element={element} />
           <Route path="*" element={<Where />} />
         </Routes>
+        <DialogHost />
+        <ToastHost />
       </MemoryRouter>
     </AuthContext.Provider>,
   );
   return { ...result, user: session };
+}
+
+/** Answers the question on the screen: the action button by default, or a text first. */
+export async function answerDialog(session: { click(e: Element): Promise<void>; type(e: Element, t: string): Promise<void> }, action: string | RegExp, text?: string) {
+  const dialog = within(await screen.findByRole('alertdialog'));
+  if (text !== undefined) await session.type(dialog.getByRole('textbox'), text);
+  await session.click(dialog.getByRole('button', { name: action }));
 }
 
 function Where() {

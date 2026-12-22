@@ -69,14 +69,35 @@ public abstract class ApiIntegrationTest {
     void resetState() {
         // The broadcaster reads games in the background; let it finish before the tables are emptied.
         liveUpdates.awaitIdle();
+        emptyTables();
+        // User ids restart at 1 after the truncate, so per-user buckets would otherwise carry over.
+        rateLimiter.clear();
+        clientIp = nextIp();
+    }
+
+    /**
+     * Test classes with other settings run in their own application, whose broadcaster this one cannot wait for:
+     * the first test after a change of class can meet its last read, and one of the two has to give way.
+     */
+    private void emptyTables() {
+        for (int attempt = 1; ; attempt++) {
+            try {
+                truncate();
+                return;
+            } catch (org.springframework.dao.PessimisticLockingFailureException e) {
+                if (attempt == 5) {
+                    throw e;
+                }
+            }
+        }
+    }
+
+    private void truncate() {
         jdbc.execute("""
                 TRUNCATE TABLE tournament_pairing, rating_history, player_rating, game_analysis, game_move, game,
                     tournament_round, tournament_participant, tournament, audit_log, password_reset_token,
                     refresh_token, invite_redemption, invite_code, app_user
                 RESTART IDENTITY CASCADE""");
-        // User ids restart at 1 after the truncate, so per-user buckets would otherwise carry over.
-        rateLimiter.clear();
-        clientIp = nextIp();
     }
 
     protected static String nextIp() {

@@ -70,7 +70,7 @@ The design follows three rules.
 |--------|----------|
 | `src/lib` | API client (token refresh, error mapping, cold-start waiting), auth context, STOMP client, formatting |
 | `src/analysis` | UCI protocol, engine driver, evaluation maths, analysis hooks |
-| `src/components` | Board and felt table, evaluation bar, game lists, result bars, layout, error screens, wake banner |
+| `src/components` | Board, evaluation bar, dialogs, posters, podium, game lists, result bars, layout, error screens, wake banner |
 | `src/pages` | One file per route; heavier pages are loaded on demand |
 
 ## Data model
@@ -129,6 +129,11 @@ stateDiagram-v2
   connection is harmless.
 - **Live move entry** uses optimistic concurrency at the level of the position. Each move carries `expectedPly`.
   If two phones enter a move for the same position, the second gets `CHESS-GAME-005` and reloads.
+- **Moves do not wait for the network.** `lib/useMoveEntry.ts` puts a move on the board at once and sends
+  it in the background, one at a time and in order, so moves can be entered faster than the server answers.
+  Live updates older than the phone's own moves are ignored. If the server refuses a move, that move and
+  everything after it is taken off, the reason is shown and the game is fetched again. A move that no live
+  update has confirmed after 2.5 seconds also makes the page fetch the game.
 
 ## Live updates
 
@@ -202,10 +207,10 @@ flowchart LR
 - **The driver.**
   - `EngineDriver` speaks UCI: `uci` → `isready` → `setoption name MultiPV value n` → `position fen …` → `go depth d`.
   - It serialises requests through a queue, so one worker serves the whole page.
-  - `evaluate()` gives one position's best move and score (the game analysis, depth 14).
+  - `evaluate()` gives one position's best move and score, and the runner-up (the game analysis, depth 14, two lines).
   - `analyse()` streams the top lines (MultiPV, up to 5) after every completed depth, and can be
     cancelled: a cancelled search sends `stop`, reports nothing more, and the next one starts at once.
-    The live engine tab uses three lines to depth 18.
+    The *Stockfish* switch uses three lines to depth 18, shown at most every 180 ms.
   - It rejects malformed FEN before it reaches the engine, and answers checkmate and stalemate itself.
   - Its tests run against the real Node build of the same engine.
 - **Accuracy and average loss** are computed as described in
@@ -220,20 +225,30 @@ flowchart LR
   | ≥ 2 | good |
   | < 2 | excellent |
 
-  The engine's own move is *best*. It is *brilliant* when it is also a sacrifice (a non-pawn piece
-  left where it can be taken for less) that keeps the mover at ≥ 50 %.
-- **Turning points** are moves that swing the win chance by at least 8 percentage points.
+  The engine's own move is *best*, and two kinds of best move get more (`classifyMove`):
+
+  - *brilliant*: a real sacrifice. A piece goes where the opponent can win at least two pawns' worth,
+    counting the whole exchange on that square, and the mover still stands at ≥ 50 % in a game that was
+    not already won (the second-best move is under 92 %).
+  - *great*: the only good move. The second-best move is at least 10 points worse, and the move is not just
+    taking back.
+
+  Moves that follow a named opening are *theory* (BOOK), unless they lose something. The server marks
+  those, since it has the opening list.
+- **The review keeps still.** The evaluation bar, the explanation, the engine's lines and the buttons each
+  have their own room whether or not there is anything in them, so the board never moves or changes size.
+  The bar keeps the last evaluation until the next one is ready.
 - **Explanations.** Selecting a graded move shows a short note built from the saved analysis: the
   evaluation before and after, the opponent's best reply (when it mates or takes a piece), a mate or
   capture the better move had, and the better move itself, which is also drawn as a green arrow.
-- **Own variations.** On a finished game's board anyone can drag pieces. The game's own next move
+- **Own variations.** On a finished game's board anyone can move the pieces. The game's own next move
   follows the game; any other legal move starts a variation, and Stockfish analyses it live. Tapping
   one of the engine's lines plays its first move. The game itself never changes; *Tilbake til partiet*
   or Escape returns to it.
-- **The engine tab** (*Motor*) on live and finished games shows the evaluation, the depth reached and
+- **The *Stockfish* switch** on live and finished games shows the evaluation, the depth reached and
   the top three lines in normal notation, with an arrow for each first move. It runs on the viewer's
-  device and only while the tab is open. On a live game the lines are for watching: they cannot be
-  played on the real board. For fair play the two players do not get the tab while their game is live,
+  device and only while it is switched on. On a live game the lines are for watching: they cannot be
+  played on the real board. For fair play the two players do not get the switch while their game is live,
   not even an admin who is playing; everyone else, admins included, does. Once the game is over, the
   players get the full analysis like everyone else. This is a courtesy in the interface, not a
   security boundary: Stockfish runs in the browser, and a player could always open it elsewhere.
@@ -241,8 +256,8 @@ flowchart LR
 
 ![A finished game with its analysis](images/game-analysis.png)
 
-*The saved analysis of a game.* Each move has a grade symbol (★ best, !! brilliant, ?! inaccuracy,
-? mistake). Below the board and moves are the turning points and the win-chance graph.
+*The saved analysis of a game.* The grade of the move sits on the board and in the list; below are the
+win-chance graph with the moves that mattered, each side's accuracy, and the moves counted by grade.
 
 ## Accuracy and estimated rating
 
@@ -276,7 +291,7 @@ line-by-line port of Lichess's code (`docs/accuracy-reference.py`).
 re-scores every row with an older version from its stored per-move evaluations, one row per short
 transaction, so the statistics and badges move to the new numbers by themselves.
 
-**Estimated rating** ("Spilte som (anslag)") is a rough guide, computed in the browser:
+**Estimated rating** ("Spilte som") is a rough guide, computed in the browser:
 
 1. Game accuracy is turned into a rating along a piecewise-linear curve: 50 % → 600, 60 % → 850,
    70 % → 1150, 80 % → 1500, 85 % → 1700, 90 % → 1950, 95 % → 2250, 100 % → 2550. The anchors follow
@@ -435,19 +450,30 @@ what players will meet on Lichess and in books.
 
 ## Design
 
-The look is meant to feel like a family chess club in a cabin ("Hytta"), not a generic web app: green
-felt, walnut and brass on warm paper. Boards sit on a felt table, and game lists look like lines on a
-scoresheet. The tokens live in `frontend/src/index.css` (`@theme`), and shared pieces in
+The whole site is the green table the board stands on: deep green for the room, lighter greens for what
+lies on it, ivory text, and brass for the main action and for honours. Red is only for "live" and losses,
+mint for gains, and ice blue for the engine. The boards are birch and walnut. The boldness is kept for the
+tournaments: each gets its own coloured cloth and a big piece that says what kind of tournament it is
+(`components/Poster.tsx`). The tokens live in `frontend/src/index.css` (`@theme`), and shared pieces in
 `components/ui.tsx`.
+
+- **Motion says that something happened**: keys sink when pressed, the marker under the menu and in the tabs
+  slides to the choice, a grade lands on the board, bars grow to their length, and a winner gets confetti once.
+  Nothing moves for those who have asked their device for less motion.
+- **Questions and confirmations** go through `lib/dialogs.ts` (`confirmDialog`, `promptDialog`, `toast`), not
+  the browser's own boxes.
+- **Pages you have been to show at once.** `useApi` keeps the last answers in memory and shows them while the
+  fresh ones are on their way. They are forgotten when someone signs in or out.
+- **Move sounds** are made in the browser (`lib/sound.ts`) and can be turned off per device.
 
 It has to work for grandparents and children alike:
 
 - The base text is 18 px (`html { font-size: 112.5% }`), set in Atkinson Hyperlegible Next, a typeface
-  made for low-vision readers. Headings use Zilla Slab.
+  made for low-vision readers. Headings use Schibsted Grotesk.
 - Buttons and form fields are at least 48 px high, and the focus ring is a clear brass outline.
 - Each player has a colour badge with their initial (`lib/players.ts`; every colour has at least 4.5:1
   contrast with white), so names are quick to find in lists.
-- On phones a bottom bar holds the most-used pages (Hjem, Nytt parti, Toppliste, Åpninger) and a *Meny*
+- On phones a bottom bar holds the most-used pages (Hjem, Turneringer, Nytt parti, Toppliste) and a *Meny*
   button for the rest. Tablets get a second header row, and screens from 1280 px a single row.
 - Text is written in plain Norwegian, and numbers are explained in words where it helps (the
   *Kort fortalt* summary on profiles).
@@ -462,6 +488,15 @@ Lifecycle: **DRAFT** (sign-up) → **ACTIVE** → **FINISHED**, or **CANCELLED**
 - **The tournament lock.** Every state change locks the tournament row (`SELECT … FOR UPDATE`)
   first. When the last two games of a round are confirmed at the same moment, the next round is
   created exactly once.
+- **Going home early.** A player can leave a tournament that is under way, and an admin can take someone out
+  (`TournamentService.withdraw`). What they have played counts, and a result waiting for confirmation can still
+  be confirmed. Every game they never played is a walkover: the pairing gets a result, the scheduled game is
+  called off, and no rating changes.
+  - *Round-robin*: the remaining opponents get the point. If both players have left, nobody does (`UNPLAYED`).
+  - *Swiss*: they are left out of the pairings from the next round on.
+  - *Knockout*: the opponent goes through; in a double elimination the second chance is given away too.
+  - *Arena*: no more games can be registered with them.
+  - A player with a game in progress must end it first (`CHESS-TOURN-010`), so nobody leaves a lost position to save rating points.
 
 | Format | Engine | Notes |
 |--------|--------|-------|

@@ -1,37 +1,29 @@
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router';
+import { Piece } from '../components/Pieces';
 import { Button, ErrorNotice, TextField } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 
-/** A knight forking king and rook: the illustration on the signed-out pages. */
-const LOGIN_PIECES: Record<number, { glyph: string; white: boolean }> = {
-  1: { glyph: '♚', white: false },
-  3: { glyph: '♜', white: false },
-  10: { glyph: '♘', white: true },
-  14: { glyph: '♔', white: true },
-};
-
-/** Shared frame for the signed-out pages: spruce panel with the wordmark, form on snow. */
+/** Shared frame for the signed-out pages: the table with a few pieces in the lamplight, and the form. */
 function AuthFrame({ title, intro, children }: { title: string; intro?: string; children: ReactNode }) {
   return (
-    <div className="grid min-h-dvh lg:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
-      <aside className="relative hidden overflow-hidden bg-spruce p-12 text-snow lg:flex lg:flex-col lg:justify-between">
-        <p className="flex items-center gap-2 text-xl font-extrabold"><span className="text-3xl text-birch" aria-hidden="true">♞</span>Sjakkportal</p>
-        <div aria-hidden="true" className="grid w-72 grid-cols-4 overflow-hidden rounded-sm opacity-90 shadow-[0_0_0_6px_#4a3122]">
-          {Array.from({ length: 16 }, (_, i) => (
-            <div key={i} className={`grid aspect-square place-items-center text-5xl leading-none ${(Math.floor(i / 4) + i) % 2 === 0 ? 'bg-birch' : 'bg-[#8A6244]'}`}>
-              {LOGIN_PIECES[i] && <span className={LOGIN_PIECES[i].white ? 'text-snow [text-shadow:0_0_2px_#2b1d14,0_0_1px_#2b1d14]' : 'text-ink'}>{LOGIN_PIECES[i].glyph}</span>}
-            </div>
-          ))}
+    <div className="grid min-h-dvh lg:grid-cols-[minmax(0,6fr)_minmax(0,5fr)]">
+      <aside className="relative isolate hidden overflow-hidden bg-table-deep p-14 lg:flex lg:flex-col">
+        <div aria-hidden="true" className="absolute inset-x-[-30%] bottom-0 -z-20 h-[62%] [perspective:34rem]">
+          <div className="h-[230%] w-full origin-bottom -translate-y-[57%] [transform:rotateX(58deg)] bg-[conic-gradient(#8a6244_25%,#ecdcb8_0_50%,#8a6244_0_75%,#ecdcb8_0)] bg-[length:15rem_15rem] [mask-image:linear-gradient(to_top,black_30%,transparent_88%)]" />
         </div>
-        <p className="max-w-sm text-birch">Partiene, ratingene og turneringene til familien, samlet på ett brett.</p>
+        <div aria-hidden="true" className="absolute inset-0 -z-10 bg-[radial-gradient(60%_50%_at_50%_70%,transparent,rgb(6_26_19/0.82))]" />
+        <Piece code="bK" className="absolute bottom-[31%] right-[7%] -z-10 h-40 w-40 rotate-[74deg] drop-shadow-[0_20px_14px_rgb(0_0_0/0.55)]" />
+        <Piece code="wN" className="absolute bottom-[9%] left-[16%] -z-10 h-[24rem] w-[24rem] drop-shadow-[0_34px_24px_rgb(0_0_0/0.6)]" />
+        <p className="font-display text-6xl font-extrabold leading-none xl:text-7xl">Sjakkportal</p>
+        <p className="mt-5 max-w-sm text-xl text-sage">Partiene, ratingen og turneringene til familien.</p>
       </aside>
       <main className="flex items-center px-6 py-12 sm:px-12">
-        <div className="w-full max-w-sm">
-          <p className="mb-8 flex items-center gap-2 text-lg font-extrabold text-spruce lg:hidden"><span aria-hidden="true">♞</span>Sjakkportal</p>
-          <h1 className="text-3xl font-extrabold text-spruce">{title}</h1>
-          {intro && <p className="mt-2 text-slate">{intro}</p>}
+        <div className="mx-auto w-full max-w-sm">
+          <p className="mb-8 flex items-center gap-2 font-display text-2xl font-extrabold lg:hidden"><Piece code="wN" className="h-11 w-11" />Sjakkportal</p>
+          <h1 className="text-5xl">{title}</h1>
+          {intro && <p className="mt-3 text-sage">{intro}</p>}
           <div className="mt-8">{children}</div>
         </div>
       </main>
@@ -83,7 +75,7 @@ export function LoginPage() {
   return (
     <AuthFrame title="Logg inn">
       {params.get('endret') === 'passord' && (
-        <p role="status" className="mb-4 rounded-lg border-2 border-moss bg-white px-4 py-3 font-bold text-moss">
+        <p role="status" className="mb-4 well px-4 py-3 font-bold text-mint">
           Passordet er endret. Logg inn med det nye passordet.
         </p>
       )}
@@ -91,12 +83,12 @@ export function LoginPage() {
         <TextField label="Brukernavn" autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} required autoFocus />
         <TextField label="Passord" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} required />
         <ErrorNotice error={error} />
-        <Button type="submit" variant="primary" disabled={busy || !username || !password}>{busy ? 'Logger inn…' : 'Logg inn'}</Button>
+        <Button type="submit" variant="primary" size="lg" disabled={busy || !username || !password}>{busy ? 'Logger inn…' : 'Logg inn'}</Button>
       </form>
-      <p className="mt-6 text-sm text-slate">
-        Har du fått en invitasjonskode? <Link to="/register" className="font-semibold text-spruce underline">Opprett konto</Link>
+      <p className="mt-6 text-sm text-sage">
+        Har du fått en invitasjonskode? <Link to="/register" className="font-semibold text-brass underline">Opprett konto</Link>
       </p>
-      <p className="mt-2 text-sm text-slate">Glemt passordet? Be en administrator om en lenke for å lage nytt.</p>
+      <p className="mt-2 text-sm text-sage">Glemt passordet? Be en administrator om en lenke for å lage nytt.</p>
     </AuthFrame>
   );
 }
@@ -122,7 +114,7 @@ export function RegisterPage() {
         <ErrorNotice error={error} />
         <Button type="submit" variant="primary" disabled={busy}>{busy ? 'Oppretter…' : 'Opprett konto'}</Button>
       </form>
-      <p className="mt-6 text-sm text-slate">Har du allerede konto? <Link to="/login" className="font-semibold text-spruce underline">Logg inn</Link></p>
+      <p className="mt-6 text-sm text-sage">Har du allerede konto? <Link to="/login" className="font-semibold text-brass underline">Logg inn</Link></p>
     </AuthFrame>
   );
 }
@@ -139,11 +131,11 @@ export function ResetPasswordPage() {
       {done ? (
         <div className="flex flex-col gap-4">
           <p>Passordet er endret. Du kan logge inn med det nye passordet nå.</p>
-          <Link to="/login" className="font-semibold text-spruce underline">Logg inn</Link>
+          <Link to="/login" className="font-semibold text-brass underline">Logg inn</Link>
         </div>
       ) : (
         <form onSubmit={submit} className="flex flex-col gap-4" noValidate>
-          {!token && <p className="text-berry">Lenken mangler en kode. Be administratoren om en ny lenke.</p>}
+          {!token && <p className="text-coral">Lenken mangler en kode. Be administratoren om en ny lenke.</p>}
           <TextField label="Nytt passord" type="password" autoComplete="new-password" hint="Minst 8 tegn." value={password} onChange={(e) => setPassword(e.target.value)} />
           <ErrorNotice error={error} />
           <Button type="submit" variant="primary" disabled={busy || !token}>Lagre nytt passord</Button>

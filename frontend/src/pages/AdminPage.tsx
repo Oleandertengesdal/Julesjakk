@@ -5,6 +5,7 @@ import { PlayerPicker } from '../components/PlayerPicker';
 import { AccessList } from '../components/AccessList';
 import { useAuth } from '../lib/auth';
 import { api, ApiError } from '../lib/api';
+import { confirmDialog } from '../lib/dialogs';
 import { formatDateTime } from '../lib/format';
 import { useApi } from '../lib/useApi';
 import type { Game, Invite, User } from '../lib/types';
@@ -16,12 +17,12 @@ export default function AdminPage() {
   return (
     <div className="flex flex-col gap-8">
       <PageTitle>Administrasjon</PageTitle>
-      <Tabs label="Område" value={section} onChange={setSection} options={[
+      <div className="-mt-8"><Tabs label="Område" value={section} onChange={setSection} options={[
         { value: 'pending', label: 'Ubekreftede partier' },
         { value: 'invites', label: 'Invitasjoner' },
         { value: 'players', label: 'Spillere og passord' },
         { value: 'connection', label: 'Tilkobling' },
-      ]} />
+      ]} /></div>
       {section === 'pending' && <AllPending />}
       {section === 'invites' && <Invites />}
       {section === 'players' && <Players />}
@@ -34,7 +35,7 @@ function AllPending() {
   const pending = useApi<Game[]>('/api/admin/games/pending');
   return (
     <section>
-      <p className="mb-3 text-slate">Alle resultater som venter på at motstanderen bekrefter. Som administrator kan du bekrefte eller avvise dem.</p>
+      <p className="mb-3 text-sage">Alle resultater som venter på at motstanderen bekrefter. Som administrator kan du bekrefte eller avvise dem.</p>
       <ErrorNotice error={pending.error} />
       {pending.data?.length === 0 && <Empty>Ingen partier venter på bekreftelse.</Empty>}
       {pending.data && pending.data.length > 0 && <PendingGames games={pending.data} onChange={pending.reload} showReporter />}
@@ -77,9 +78,9 @@ function Invites() {
   }
 
   return (
-    <div className="grid gap-10 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
-      <form onSubmit={create} className="flex flex-col gap-4" noValidate>
-        <h2 className="text-xl font-extrabold text-spruce">Ny invitasjon</h2>
+    <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)]">
+      <form onSubmit={create} className="panel flex flex-col gap-4 p-6" noValidate>
+        <h2 className="text-2xl">Ny invitasjon</h2>
         <TextField label="Kode" value={code} onChange={(e) => setCode(e.target.value)} placeholder="Tomt gir en tilfeldig kode" hint="Egen kode: bokstaver, tall og bindestrek, minst 6 tegn." />
         <SelectField label="Antall bruk" value={maxUses} onChange={(e) => setMaxUses(e.target.value)}>
           <option value="1">1 person</option><option value="5">5 personer</option><option value="20">20 personer</option><option value="unlimited">Ubegrenset (familietreff)</option>
@@ -92,16 +93,16 @@ function Invites() {
         <div><Button type="submit" variant="primary">Lag invitasjon</Button></div>
       </form>
       <section>
-        <h2 className="mb-3 text-xl font-extrabold text-spruce">Invitasjoner</h2>
+        <h2 className="mb-3 text-2xl">Invitasjoner</h2>
         {invites.data?.length === 0 && <Empty>Ingen invitasjoner ennå.</Empty>}
-        <ul className="divide-y divide-mist border-y border-mist">
+        <ul className="panel ruled px-5">
           {invites.data?.map((invite) => (
             <li key={invite.id} className="py-3">
               <div className="flex flex-wrap items-baseline justify-between gap-2">
                 <span className="text-lg font-extrabold tabular tracking-wide">{invite.code}</span>
-                <span className={`text-sm font-semibold ${invite.status === 'ACTIVE' ? 'text-moss' : 'text-slate'}`}>{STATUS[invite.status]}</span>
+                <span className={`text-sm font-semibold ${invite.status === 'ACTIVE' ? 'text-mint' : 'text-sage'}`}>{STATUS[invite.status]}</span>
               </div>
-              <p className="text-sm text-slate">
+              <p className="text-sm text-sage">
                 {invite.maxUses === null ? `Brukt ${invite.useCount} ganger, ubegrenset` : `${invite.remainingUses} av ${invite.maxUses} igjen`}
                 {invite.expiresAt ? `, utløper ${formatDateTime(invite.expiresAt)}` : ', uten utløp'}
                 {invite.note ? `. ${invite.note}` : ''}
@@ -109,9 +110,10 @@ function Invites() {
               {invite.redemptions.length > 0 && <p className="text-sm">Brukt av {invite.redemptions.map((r) => r.displayName).join(', ')}</p>}
               {invite.status === 'ACTIVE' && (
                 <div className="mt-2 flex gap-3 text-sm">
-                  <button type="button" className="font-semibold text-spruce underline" onClick={() => copyLink(invite.code)}>{copied === invite.code ? 'Lenke kopiert' : 'Kopier lenke'}</button>
-                  <button type="button" className="font-semibold text-berry underline" onClick={async () => {
-                    if (!window.confirm(`Trekke tilbake ${invite.code}? Den slutter å virke med en gang.`)) return;
+                  <button type="button" className="font-semibold text-brass underline" onClick={() => copyLink(invite.code)}>{copied === invite.code ? 'Lenke kopiert' : 'Kopier lenke'}</button>
+                  <button type="button" className="font-semibold text-coral underline" onClick={async () => {
+                    const yes = await confirmDialog({ title: `Trekke tilbake ${invite.code}?`, body: 'Den slutter å virke med en gang.', action: 'Trekk tilbake', danger: true });
+                    if (!yes) return;
                     await api.delete(`/api/admin/invites/${invite.id}`);
                     void invites.reload();
                   }}>Trekk tilbake</button>
@@ -166,9 +168,9 @@ function Players() {
   }
 
   return (
-    <div className="grid gap-10 lg:grid-cols-2">
-      <section className="flex flex-col gap-4">
-        <h2 className="text-xl font-extrabold text-spruce">Tilbakestill passord</h2>
+    <div className="grid gap-6 lg:grid-cols-2">
+      <section className="panel flex flex-col gap-4 p-6">
+        <h2 className="text-2xl">Tilbakestill passord</h2>
         <PlayerPicker label="Spiller" users={(users.data ?? []).filter((u) => !u.managed)} value={target} onChange={setTarget} />
         <SelectField label="Hvordan" value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
           <option value="RESET_LINK">Engangslenke (gyldig i 24 timer)</option>
@@ -176,9 +178,9 @@ function Players() {
         </SelectField>
         <div><Button variant="primary" disabled={target === ''} onClick={reset}>Lag</Button></div>
         {issued && (
-          <div role="status" className="rounded-md border-l-4 border-moss bg-white px-4 py-3">
+          <div role="status" className="well px-4 py-3">
             <p className="break-all font-semibold">{issued}</p>
-            <p className="mt-1 text-sm text-slate">
+            <p className="mt-1 text-sm text-sage">
               {issuedMode === 'TEMPORARY_PASSWORD'
                 ? 'Vises bare nå. Alle innlogginger for spilleren er avsluttet.'
                 : 'Vises bare nå. Når lenken brukes, avsluttes alle innlogginger for spilleren.'}
@@ -186,18 +188,18 @@ function Players() {
           </div>
         )}
       </section>
-      <form onSubmit={createManaged} className="flex flex-col gap-4" noValidate>
-        <h2 className="text-xl font-extrabold text-spruce">Spiller uten innlogging</h2>
-        <p className="text-slate">For barn eller andre som ikke skal ha egen konto. Partiene deres registreres og bekreftes av en administrator.</p>
+      <form onSubmit={createManaged} className="panel flex flex-col gap-4 p-6" noValidate>
+        <h2 className="text-2xl">Spiller uten innlogging</h2>
+        <p className="text-sage">For barn eller andre som ikke skal ha egen konto. Partiene deres registreres og bekreftes av en administrator.</p>
         <TextField label="Navn som vises" value={displayName} onChange={(e) => setDisplayName(e.target.value)} />
         <TextField label="Brukernavn" value={username} onChange={(e) => setUsername(e.target.value)} hint="3–32 tegn." error={error?.fieldErrors.username} />
         <div><Button type="submit" variant="primary" disabled={!username || !displayName}>Legg til spiller</Button></div>
-        {created && <p role="status" className="text-sm text-moss">{created}</p>}
+        {created && <p role="status" className="text-sm text-mint">{created}</p>}
       </form>
       <Rename users={users.data ?? []} onRenamed={() => void users.reload()} />
-      <section className="flex flex-col gap-4 lg:col-span-2">
-        <h2 className="text-xl font-extrabold text-spruce">Tilgang</h2>
-        <p className="text-slate">En deaktivert konto logges ut overalt med en gang. Partiene og ratingen blir stående.</p>
+      <section className="panel flex flex-col gap-4 p-6 lg:col-span-2">
+        <h2 className="text-2xl">Tilgang</h2>
+        <p className="text-sage">En deaktivert konto logges ut overalt med en gang. Partiene og ratingen blir stående.</p>
         <AccessList users={users.data ?? []} currentUserId={me?.id ?? 0} onToggle={async (id, enable) => {
           setError(null);
           try {
@@ -226,20 +228,20 @@ function Connection() {
   const data = diagnostics.data;
   return (
     <section className="flex max-w-2xl flex-col gap-4">
-      <p className="text-slate">
+      <p className="text-sage">
         Slik ser serveren forespørselen din. Brukes én gang etter publisering for å stille inn hvilken adresse
         grensene for innloggingsforsøk teller per. Se «Klientadresse» i docs/DEPLOYMENT.md.
       </p>
       <ErrorNotice error={diagnostics.error} />
       {data && (
-        <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 rounded-lg border border-mist bg-white p-4 text-sm">
-          <dt className="text-slate">Tilkoblingsadresse</dt>
+        <dl className="grid grid-cols-[auto_1fr] gap-x-6 gap-y-2 panel p-4 text-sm">
+          <dt className="text-sage">Tilkoblingsadresse</dt>
           <dd className="break-all font-semibold">{data.remoteAddress}</dd>
-          <dt className="text-slate">Brukes for grenser</dt>
+          <dt className="text-sage">Brukes for grenser</dt>
           <dd className="break-all font-semibold">{data.clientAddressUsedForRateLimits}</dd>
           {Object.entries(data.forwardingHeaders).map(([name, value]) => (
             <div key={name} className="contents">
-              <dt className="text-slate">{name}</dt>
+              <dt className="text-sage">{name}</dt>
               <dd className="break-all">{value}</dd>
             </div>
           ))}
@@ -288,16 +290,16 @@ function Rename({ users, onRenamed }: { users: User[]; onRenamed: () => void }) 
   }
 
   return (
-    <form onSubmit={save} className="flex flex-col gap-4 lg:col-span-2" noValidate aria-labelledby="endre-navn">
-      <h2 id="endre-navn" className="text-xl font-extrabold text-spruce">Endre navn</h2>
-      <p className="text-slate">Navnet som vises kan alle endre selv. Brukernavnet (det man logger inn med) kan bare en administrator endre.</p>
+    <form onSubmit={save} className="panel flex flex-col gap-4 p-6 lg:col-span-2" noValidate aria-labelledby="endre-navn">
+      <h2 id="endre-navn" className="text-2xl">Endre navn</h2>
+      <p className="text-sage">Navnet som vises kan alle endre selv. Brukernavnet (det man logger inn med) kan bare en administrator endre.</p>
       <div className="grid gap-4 md:grid-cols-3">
         <PlayerPicker label="Hvem" users={users} value={target} onChange={pick} />
         <TextField label="Nytt navn som vises" value={displayName} onChange={(e) => setDisplayName(e.target.value)} disabled={target === ''} />
         <TextField label="Nytt brukernavn" value={username} onChange={(e) => setUsername(e.target.value)} disabled={target === ''} />
       </div>
       <ErrorNotice error={error} />
-      {done && <p role="status" className="font-bold text-moss">{done}</p>}
+      {done && <p role="status" className="font-bold text-mint">{done}</p>}
       <div><Button type="submit" variant="primary" disabled={target === ''}>Lagre navn</Button></div>
     </form>
   );

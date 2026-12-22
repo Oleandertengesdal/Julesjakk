@@ -17,9 +17,6 @@ import org.springframework.stereotype.Component;
 @Component
 public class OpeningClassifier {
 
-    /** The longest line in the book is well under this; deeper moves can't change the name. */
-    private static final int PLIES_TO_READ = 60;
-
     private final OpeningBook book;
     private final JdbcClient jdbc;
 
@@ -48,7 +45,7 @@ public class OpeningClassifier {
         // Named openings start from the usual position; a game set up from another position has none.
         if (plies > 0 && (initialFen == null || initialFen.equals(ChessRules.START_FEN))) {
             List<String> fens = jdbc.sql("SELECT fen_after FROM game_move WHERE game_id = ? ORDER BY ply LIMIT ?")
-                    .params(gameId, PLIES_TO_READ).query(String.class).list();
+                    .params(gameId, OpeningBook.PLIES_TO_READ).query(String.class).list();
             match = book.classify(fens);
         }
         jdbc.sql("UPDATE game SET opening_eco = ?, opening_name = ?, opening_checked_ply = ? WHERE id = ?")

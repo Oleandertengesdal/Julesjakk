@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../lib/api';
 import type { Invite } from '../lib/types';
 import { adminUser, kari, kariUser, makeGame, makeUser, olaUser } from '../test/fixtures';
-import { mockApi, renderPage, type Routes } from '../test/harness';
+import { answerDialog, mockApi, renderPage, type Routes } from '../test/harness';
 import AdminPage from './AdminPage';
 
 afterEach(() => vi.restoreAllMocks());
@@ -31,7 +31,6 @@ describe('AdminPage', () => {
   });
 
   it('creates invites, copies the link and revokes', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     const { user, api } = open([], [['/api/admin/invites', invite({ id: 2, code: 'NY-KODE' })]], [['/api/admin/invites/1', null]]);
     const writeText = vi.spyOn(navigator.clipboard, 'writeText');
     await user.click(screen.getByRole('tab', { name: 'Invitasjoner' }));
@@ -47,6 +46,7 @@ describe('AdminPage', () => {
     expect(writeText).toHaveBeenCalledWith(expect.stringMatching(/\/register\?kode=JUL-2026$/));
     expect(screen.getByRole('button', { name: 'Lenke kopiert' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Trekk tilbake' }));
+    await answerDialog(user, 'Trekk tilbake');
     expect(api.delete).toHaveBeenCalledWith('/api/admin/invites/1');
   });
 
@@ -89,10 +89,10 @@ describe('AdminPage', () => {
   });
 
   it('disables an account from the access list', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     const { user, api } = open([], [['/api/admin/users/3/disable', { ...olaUser, enabled: false }]]);
     await user.click(screen.getByRole('tab', { name: 'Spillere og passord' }));
     await user.click(await screen.findByRole('button', { name: 'Deaktiver Ola' }));
+    await answerDialog(user, 'Deaktiver');
     expect(api.post).toHaveBeenCalledWith('/api/admin/users/3/disable');
   });
 

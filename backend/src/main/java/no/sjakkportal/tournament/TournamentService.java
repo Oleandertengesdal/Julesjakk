@@ -74,7 +74,7 @@ public class TournamentService {
         }
     }
 
-    record ParticipantRow(long id, long userId, int seed, int seedRating) {
+    record ParticipantRow(long id, long userId, int seed, int seedRating, boolean withdrawn) {
     }
 
     record RoundRow(long id, String bracket, int roundNumber, String status) {
@@ -87,6 +87,9 @@ public class TournamentService {
     record GameRow(long id, long whiteId, long blackId, String status, String result, String stage, String category,
                    boolean rated, Timestamp playedAt) {
     }
+
+    /** The result of a pairing where both players had left before it was played. */
+    static final String UNPLAYED = "UNPLAYED";
 
     private final JdbcClient jdbc;
     private final GameService gameService;
@@ -170,9 +173,25 @@ public class TournamentService {
         return reader.detail(tournamentId);
     }
 
+    /**
+     * Takes a player out. Before the start the sign-up is simply deleted. After it the player is marked as
+     * withdrawn and keeps what they have played; their remaining games are walkovers, so nobody waits for them.
+     */
     @Transactional
-    public Detail removeParticipant(long tournamentId, long userId) {
+    public Detail removeParticipant(CurrentUser actor, long tournamentId, long userId) {
+        // Games are locked before their tournament everywhere else, so the same order here: no deadlock with a
+        // result coming in on the very game this player is leaving behind.
+        jdbc.sql("""
+                        SELECT g.id FROM game g JOIN tournament_pairing p ON p.id = g.tournament_pairing_id
+                        JOIN tournament_round r ON r.id = p.round_id
+                        WHERE r.tournament_id = ? AND g.status IN ('SCHEDULED', 'LIVE') AND (g.white_id = ? OR g.black_id = ?)
+                        ORDER BY g.id FOR UPDATE OF g""")
+                .params(tournamentId, userId, userId).query(Long.class).list();
         TournamentRow tournament = lock(tournamentId);
+        if (tournament.status().equals("ACTIVE")) {
+            withdraw(actor, tournament, userId);
+            return reader.detail(tournamentId);
+        }
         requireStatus(tournament, "DRAFT");
         int removed = jdbc.sql("DELETE FROM tournament_participant WHERE tournament_id = ? AND user_id = ?")
                 .params(tournamentId, userId).update();
@@ -181,6 +200,71 @@ public class TournamentService {
         }
         changed(tournamentId);
         return reader.detail(tournamentId);
+    }
+
+    private void withdraw(CurrentUser actor, TournamentRow tournament, long userId) {
+        boolean playing = jdbc.sql("""
+                        SELECT count(*) FROM game g JOIN tournament_pairing p ON p.id = g.tournament_pairing_id
+                        JOIN tournament_round r ON r.id = p.round_id
+                        WHERE r.tournament_id = ? AND g.status = 'LIVE' AND (g.white_id = ? OR g.black_id = ?)""")
+                .params(tournament.id(), userId, userId).query(Integer.class).single() > 0;
+        if (playing) {
+            throw new ChessException(ErrorCode.TOURNAMENT_GAME_IN_PROGRESS);
+        }
+        int left = jdbc.sql("""
+                        UPDATE tournament_participant SET withdrawn = TRUE, version = version + 1
+                        WHERE tournament_id = ? AND user_id = ? AND NOT withdrawn""")
+                .params(tournament.id(), userId).update();
+        if (left == 0) {
+            throw new ChessException(ErrorCode.TOURNAMENT_NOT_PARTICIPANT);
+        }
+        auditLog.record(actor.id(), "TOURNAMENT_PLAYER_WITHDRAWN", "tournament:" + tournament.id(), "user:" + userId);
+        settleWalkovers(tournament.id());
+        changed(tournament.id());
+    }
+
+    /** Decides every pairing still waiting for a game that a player who has left would have had to play. */
+    private void settleWalkovers(long tournamentId) {
+        TournamentRow tournament = load(tournamentId);
+        if (!tournament.status().equals("ACTIVE") || tournament.formatEnum() == TournamentFormat.ARENA) {
+            return;
+        }
+        List<PairingRow> waiting = jdbc.sql("""
+                        SELECT p.id, p.round_id, p.board_number, p.white_participant_id, p.black_participant_id, p.game_id, p.result,
+                            p.advancing_participant_id
+                        FROM tournament_pairing p JOIN tournament_round r ON r.id = p.round_id JOIN game g ON g.id = p.game_id
+                        JOIN tournament_participant w ON w.id = p.white_participant_id
+                        JOIN tournament_participant b ON b.id = p.black_participant_id
+                        WHERE r.tournament_id = ? AND p.result IS NULL AND g.status = 'SCHEDULED' AND (w.withdrawn OR b.withdrawn)
+                        ORDER BY p.board_number""")
+                .param(tournamentId).query(PairingRow.class).list();
+        if (waiting.isEmpty()) {
+            return;
+        }
+        Map<Long, ParticipantRow> byId = new HashMap<>();
+        participants(tournamentId).forEach(p -> byId.put(p.id(), p));
+        for (PairingRow pairing : waiting) {
+            gameService.callOff(pairing.gameId());
+            walkover(tournament, pairing, byId.get(pairing.whiteParticipantId()), byId.get(pairing.blackParticipantId()));
+        }
+        if (tournament.formatEnum().isKnockout()) {
+            advanceBracket(tournament);
+        } else {
+            completeRoundIfDone(tournament);
+        }
+    }
+
+    /**
+     * The player who is still here gets the point, or goes through in a knockout. With both gone nobody gets a
+     * point; a knockout still needs a name on the next line, so the higher seed moves on and gives that match away too.
+     */
+    private void walkover(TournamentRow tournament, PairingRow pairing, ParticipantRow white, ParticipantRow black) {
+        boolean whiteGoesOn = black.withdrawn() && (!white.withdrawn() || white.seed() < black.seed());
+        if (tournament.formatEnum().isKnockout()) {
+            decide(pairing, whiteGoesOn ? "WHITE_WIN" : "BLACK_WIN", whiteGoesOn ? white.id() : black.id());
+        } else {
+            decide(pairing, white.withdrawn() && black.withdrawn() ? UNPLAYED : whiteGoesOn ? "WHITE_WIN" : "BLACK_WIN", null);
+        }
     }
 
     @Transactional
@@ -274,7 +358,7 @@ public class TournamentService {
         Map<Long, ParticipantRow> byUser = byUser(participants(tournamentId));
         ParticipantRow white = byUser.get(command.whiteId());
         ParticipantRow black = byUser.get(command.blackId());
-        if (white == null || black == null) {
+        if (white == null || black == null || white.withdrawn() || black.withdrawn()) {
             throw new ChessException(ErrorCode.TOURNAMENT_NOT_PARTICIPANT);
         }
         long roundId = roundId(tournamentId, "MAIN", 1);
@@ -317,6 +401,8 @@ public class TournamentService {
                 advanceBracket(load(tournamentId));
             }
         }
+        // A drawn knockout game schedules a tie-break; if one of the two has left, it is settled here instead.
+        settleWalkovers(tournamentId);
         changed(tournamentId);
     }
 
@@ -398,9 +484,13 @@ public class TournamentService {
             }
             ParticipantRow black = byUser.get(pairing.black());
             long pairingId = insertPairing(roundId, board++, white.id(), black.id());
-            scheduleGame(tournament, pairingId, pairing.white(), pairing.black(), "MAIN");
+            if (white.withdrawn() || black.withdrawn()) {
+                walkover(tournament, pairing(pairingId), white, black);
+            } else {
+                scheduleGame(tournament, pairingId, pairing.white(), pairing.black(), "MAIN");
+            }
         }
-        // A round made only of byes (cannot happen with 2+ players, but never leave the tournament stuck).
+        // A round of nothing but byes and walkovers is over before it starts: go straight to the next.
         completeRoundIfAllDecided(tournament, roundId);
     }
 
@@ -417,13 +507,13 @@ public class TournamentService {
         return players % 2 == 0 ? players - 1 : players;
     }
 
-    /** Whether another Swiss round can be paired without a rematch. */
+    /** Whether another Swiss round can be paired without a rematch, among those who are still here. */
     private boolean swissCanContinue(TournamentRow tournament) {
         try {
             SwissPairer.pair(swissState(tournament.id(), participants(tournament.id())));
             return true;
         } catch (ChessException e) {
-            if (e.errorCode() == ErrorCode.TOURNAMENT_INVALID_STATE) {
+            if (e.errorCode() == ErrorCode.TOURNAMENT_INVALID_STATE || e.errorCode() == ErrorCode.TOURNAMENT_TOO_FEW_PLAYERS) {
                 return false;
             }
             throw e;
@@ -435,10 +525,22 @@ public class TournamentService {
     public void onTournamentGameChanged(no.sjakkportal.game.TournamentGameChangedEvent event) {
         jdbc.sql("""
                         SELECT r.tournament_id FROM tournament_pairing p JOIN tournament_round r ON r.id = p.round_id WHERE p.id = ?""")
-                .param(event.pairingId()).query(Long.class).optional().ifPresent(this::changed);
+                .param(event.pairingId()).query(Long.class).optional().ifPresent(id -> {
+                    if (hasWithdrawals(id)) {
+                        // A rejected result puts the game back to "not played", which it never will be if a player has left.
+                        lock(id);
+                        settleWalkovers(id);
+                    }
+                    changed(id);
+                });
     }
 
-    /** Swiss state per player, rebuilt from the decided pairings of earlier rounds. */
+    private boolean hasWithdrawals(long tournamentId) {
+        return jdbc.sql("SELECT EXISTS (SELECT 1 FROM tournament_participant WHERE tournament_id = ? AND withdrawn)")
+                .param(tournamentId).query(Boolean.class).single();
+    }
+
+    /** Swiss state per player still taking part, rebuilt from the decided pairings of earlier rounds. */
     private List<SwissPlayer> swissState(long tournamentId, List<ParticipantRow> participants) {
         Map<Long, Long> userOf = new HashMap<>();
         participants.forEach(p -> userOf.put(p.id(), p.userId()));
@@ -458,6 +560,9 @@ public class TournamentService {
                 hadBye.put(white, true);
                 continue;
             }
+            if (pairing.result().equals(UNPLAYED)) {
+                continue;
+            }
             long black = userOf.get(pairing.blackParticipantId());
             GameResult result = GameResult.valueOf(pairing.result());
             score.merge(white, result.whiteScore(), Double::sum);
@@ -467,7 +572,7 @@ public class TournamentService {
             colours.get(white).add(Color.WHITE);
             colours.get(black).add(Color.BLACK);
         }
-        return participants.stream().map(p -> new SwissPlayer(p.userId(), p.seedRating(), score.get(p.userId()),
+        return participants.stream().filter(p -> !p.withdrawn()).map(p -> new SwissPlayer(p.userId(), p.seedRating(), score.get(p.userId()),
                 opponents.get(p.userId()), colours.get(p.userId()), hadBye.getOrDefault(p.userId(), false))).toList();
     }
 
@@ -571,6 +676,7 @@ public class TournamentService {
                         WHERE r.tournament_id = ?""")
                 .param(tournament.id()).query((rs, row) -> existing.put(rs.getInt(1), rs.getLong(2))).list();
         int highestRound = tournament.currentRound();
+        boolean walkovers = false;
         for (BracketMatch match : bracket.readyMatches()) {
             if (existing.containsKey(match.id())) {
                 continue;
@@ -578,8 +684,15 @@ public class TournamentService {
             long roundId = roundId(tournament.id(), match.side().name(), match.round());
             jdbc.sql("UPDATE tournament_round SET status = 'ACTIVE', started_at = COALESCE(started_at, now()) WHERE id = ?")
                     .param(roundId).update();
-            long pairingId = insertPairing(roundId, match.id(), byUser.get(match.playerA()).id(), byUser.get(match.playerB()).id());
-            scheduleGame(tournament, pairingId, match.playerA(), match.playerB(), "MAIN");
+            ParticipantRow white = byUser.get(match.playerA());
+            ParticipantRow black = byUser.get(match.playerB());
+            long pairingId = insertPairing(roundId, match.id(), white.id(), black.id());
+            if (white.withdrawn() || black.withdrawn()) {
+                walkover(tournament, pairing(pairingId), white, black);
+                walkovers = true;
+            } else {
+                scheduleGame(tournament, pairingId, match.playerA(), match.playerB(), "MAIN");
+            }
             highestRound = Math.max(highestRound, match.round());
         }
         jdbc.sql("UPDATE tournament SET current_round = ?, version = version + 1 WHERE id = ?").params(highestRound, tournament.id()).update();
@@ -589,6 +702,10 @@ public class TournamentService {
                   AND EXISTS (SELECT 1 FROM tournament_pairing p WHERE p.round_id = r.id)
                   AND NOT EXISTS (SELECT 1 FROM tournament_pairing p WHERE p.round_id = r.id AND p.advancing_participant_id IS NULL)""")
                 .param(tournament.id()).update();
+        if (walkovers) {
+            advanceBracket(load(tournament.id()));   // someone moved on without playing: that may open the next match
+            return;
+        }
         if (bracket.isFinished()) {
             finish(tournament.id());
         }
@@ -631,7 +748,7 @@ public class TournamentService {
     /** Orders players by their rating in the tournament's category (then by user id) and stores the seeds. */
     private void reseed(TournamentRow tournament, List<ParticipantRow> participants) {
         List<ParticipantRow> withRatings = participants.stream()
-                .map(p -> new ParticipantRow(p.id(), p.userId(), p.seed(), ratingOf(p.userId(), tournament.category())))
+                .map(p -> new ParticipantRow(p.id(), p.userId(), p.seed(), ratingOf(p.userId(), tournament.category()), p.withdrawn()))
                 .sorted(Comparator.comparingInt(ParticipantRow::seedRating).reversed().thenComparingLong(ParticipantRow::userId))
                 .toList();
         // Two passes so the unique (tournament, seed) constraint never sees a half-renumbered table.
@@ -695,7 +812,7 @@ public class TournamentService {
     }
 
     List<ParticipantRow> participants(long tournamentId) {
-        return jdbc.sql("SELECT id, user_id, seed, seed_rating FROM tournament_participant WHERE tournament_id = ? ORDER BY seed")
+        return jdbc.sql("SELECT id, user_id, seed, seed_rating, withdrawn FROM tournament_participant WHERE tournament_id = ? ORDER BY seed")
                 .param(tournamentId).query(ParticipantRow.class).list();
     }
 

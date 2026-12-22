@@ -8,7 +8,7 @@ function game(id: number, status: TournamentGame['status'], stage: string, resul
 }
 function pairing(games: TournamentGame[], decided?: { result: string; advancing: ReturnType<typeof player> }): Pairing {
   return { id: 1, board: 1, white: player(1, 'Mormor'), black: player(2, 'Jonas'), bye: false, result: decided?.result ?? null,
-    advancing: decided?.advancing ?? null, currentGame: games[games.length - 1], games };
+    advancing: decided?.advancing ?? null, walkover: false, currentGame: games[games.length - 1], games };
 }
 /** A tie-break game: colours are reversed relative to the pairing (Jonas has White). */
 function reversed(id: number, status: TournamentGame['status'], stage: string, result?: TournamentGame['result']): TournamentGame {
@@ -45,5 +45,12 @@ describe('pairingLabel', () => {
       .toBe('Lynomspill');
     expect(pairingLabel(pairing([game(1, 'FINISHED', 'MAIN', 'DRAW'), reversed(2, 'PENDING', 'MAIN', 'WHITE_WIN')])))
       .toBe('Omspill venter på bekreftelse');
+  });
+
+  it('says walkover when a player had gone home, and nothing won when both had', () => {
+    const gone = { ...pairing([game(1, 'ABORTED', 'MAIN')]), walkover: true };
+    expect(pairingLabel({ ...gone, result: 'WHITE_WIN' })).toBe('Walkover');
+    expect(pairingLabel({ ...gone, result: 'UNPLAYED' })).toBe('Ikke spilt');
+    expect(pairingLabel({ ...gone, currentGame: null, games: [], result: 'BLACK_WIN' })).toBe('Walkover');
   });
 });

@@ -63,6 +63,33 @@ describe('classifyMove', () => {
     expect(classifyMove({ fenBefore: START, uci: 'a2a3', bestUci: 'e2e4', before: { mate: -3 }, after: { mate: -2 } })).not.toBe('BLUNDER');
   });
 
+  it('calls the only good move great, but not when it just takes back or everything wins', () => {
+    const best = { fenBefore: START, uci: 'e2e4', bestUci: 'e2e4', before: { cp: 20 }, after: { cp: 20 } };
+    expect(classifyMove({ ...best, second: { cp: -150 } })).toBe('GREAT');
+    expect(classifyMove({ ...best, second: { cp: 0 } })).toBe('BEST');
+    expect(classifyMove({ ...best, second: null })).toBe('BEST'); // the only legal move is no find
+    expect(classifyMove({ ...best, second: { cp: -150 }, previousUci: 'd5e4' })).toBe('BEST');
+    // Finding the way to a position that is lost anyway is not great either.
+    expect(classifyMove({ ...best, before: { cp: -600 }, after: { cp: -600 }, second: { mate: -2 } })).toBe('BEST');
+    expect(classifyMove({ ...best, before: { cp: 900 }, after: { cp: 900 }, second: { cp: 700 } })).toBe('BEST');
+  });
+
+  it('calls Morphy’s queen sacrifice brilliant and the mate after it the best move', () => {
+    const before = '1n1rkb1r/p2n1ppp/4q3/4p1B1/4P3/1Q6/PPP2PPP/2KR4 w k - 0 16'.replace('1n1rkb1r', '4kb1r');
+    expect(classifyMove({ fenBefore: before, uci: 'b3b8', bestUci: 'b3b8', before: { mate: 2 }, after: { mate: 1 }, second: { cp: 100 } })).toBe('BRILLIANT');
+    const mate = '1n2kb1r/p4ppp/4q3/4p1B1/4P3/8/PPP2PPP/2KR4 w k - 0 17';
+    expect(classifyMove({ fenBefore: mate, uci: 'd1d8', bestUci: 'd1d8', before: { mate: 1 }, after: { mate: 0 }, second: { cp: 100 } })).toBe('BEST');
+  });
+
+  it('does not call an even trade or a defended piece a sacrifice', () => {
+    // Bishop takes a defended knight: three for three.
+    const trade = 'r1bqkbnr/pppp1ppp/2n5/1B2p3/4P3/5N2/PPPP1PPP/RNBQK2R w KQkq - 2 3';
+    expect(classifyMove({ fenBefore: trade, uci: 'b5c6', bestUci: 'b5c6', before: { cp: 30 }, after: { cp: 30 }, second: { cp: 25 } })).toBe('BEST');
+    // A knight that a queen could take, but a pawn takes back.
+    const defended = '4k3/8/8/3q4/8/3P4/8/2N1K3 w - - 0 1';
+    expect(classifyMove({ fenBefore: defended, uci: 'c1b3', bestUci: 'c1b3', before: { cp: 60 }, after: { cp: 60 }, second: { cp: 50 } })).not.toBe('GREAT');
+  });
+
   it('calls a best-move sacrifice that keeps the position sound brilliant', () => {
     // Rook to h7 into an attack by the king: a sacrifice, and the engine's choice, keeping a winning position.
     const fen = '6k1/5ppp/8/8/8/8/8/R5K1 w - - 0 1';

@@ -4,6 +4,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../lib/api';
 import { adminRef, makeGame } from '../test/fixtures';
 import { CorrectionNote, CorrectionPanel } from './Correction';
+import { answerDialog } from '../test/harness';
+import { DialogHost } from './Dialogs';
 
 afterEach(() => vi.restoreAllMocks());
 
@@ -51,14 +53,14 @@ describe('CorrectionPanel', () => {
 
   it('asks before annulling, and annuls with the reason', async () => {
     const post = vi.spyOn(api, 'post').mockResolvedValue(makeGame({ status: 'ANNULLED' }));
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
-    render(<CorrectionPanel game={makeGame()} onChange={vi.fn()} />);
+    render(<><CorrectionPanel game={makeGame()} onChange={vi.fn()} /><DialogHost /></>);
     await userEvent.type(screen.getByLabelText('Begrunnelse'), 'Registrert to ganger');
     await userEvent.click(screen.getByRole('button', { name: 'Annuller partiet' }));
+    await answerDialog(userEvent, 'Avbryt');
     expect(post).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole('button', { name: 'Annuller partiet' }));
+    await answerDialog(userEvent, 'Annuller partiet');
     expect(post).toHaveBeenCalledWith('/api/admin/games/17/annul', { reason: 'Registrert to ganger' });
-    expect(confirm).toHaveBeenCalledTimes(2);
   });
 
   it('shows why the server refused, for example a knockout game', async () => {

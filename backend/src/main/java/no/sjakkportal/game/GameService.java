@@ -48,12 +48,12 @@ public class GameService {
                                 TimeCategory category, String timeControl, Instant playedAt) {
     }
 
-    /** A list entry: everything except the moves and PGN. */
+    /** A list entry: everything except the moves and PGN. {@code fen} is the last position, when the moves are known. */
     @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
     public record GameListItem(long id, String status, String result, String termination, String category, String timeControl,
                                boolean rated, String source, GameView.Player white, GameView.Player black, int plyCount,
                                Instant playedAt, Integer whiteRatingDelta, Integer blackRatingDelta, Long tournamentPairingId,
-                               GameView.Opening opening) {
+                               GameView.Opening opening, String fen) {
     }
 
     public record LiveCommand(long whiteId, long blackId, Boolean rated, TimeCategory category, String timeControl) {
@@ -90,6 +90,17 @@ public class GameService {
     public void aborted(long gameId) {
         stopClock(gameId);
         events.publishEvent(new GameChangedEvent(gameId));
+    }
+
+    /** Calls off a scheduled game that will not be played, because one of the players has left the tournament. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void callOff(long gameId) {
+        Game game = games.lockById(gameId).orElseThrow(() -> new ChessException(ErrorCode.GAME_NOT_FOUND));
+        if (game.status == GameStatus.SCHEDULED) {
+            game.status = GameStatus.ABORTED;
+            games.saveAndFlush(game);
+            aborted(gameId);
+        }
     }
 
     private void changed(Game game) {
@@ -180,6 +191,7 @@ public class GameService {
     private static final String LIST_COLUMNS = """
             g.id, g.status, g.result, g.termination, g.category, g.time_control, g.rated, g.source, g.ply_count, g.played_at,
             g.white_rating_delta, g.black_rating_delta, g.tournament_pairing_id, g.opening_eco, g.opening_name,
+            CASE WHEN g.ply_count > 0 THEN g.current_fen END AS fen,
             w.id AS w_id, w.username AS w_username, w.display_name AS w_name,
             b.id AS b_id, b.username AS b_username, b.display_name AS b_name""";
 
@@ -197,14 +209,18 @@ public class GameService {
                                (SELECT p.played_at, p.id FROM game p WHERE p.id = :before))
                         ORDER BY g.played_at DESC, g.id DESC LIMIT :limit""")
                 .param("user", userId).param("before", before).param("limit", limit)
-                .query((rs, row) -> new GameListItem(rs.getLong("id"), rs.getString("status"), rs.getString("result"),
-                        rs.getString("termination"), rs.getString("category"), rs.getString("time_control"), rs.getBoolean("rated"),
-                        rs.getString("source"), new GameView.Player(rs.getLong("w_id"), rs.getString("w_username"), rs.getString("w_name")),
-                        new GameView.Player(rs.getLong("b_id"), rs.getString("b_username"), rs.getString("b_name")), rs.getInt("ply_count"),
-                        rs.getTimestamp("played_at").toInstant(), (Integer) rs.getObject("white_rating_delta"),
-                        (Integer) rs.getObject("black_rating_delta"), (Long) rs.getObject("tournament_pairing_id"),
-                        GameView.Opening.of(rs.getString("opening_eco"), rs.getString("opening_name"))))
+                .query((rs, row) -> listItem(rs))
                 .list();
+    }
+
+    private static GameListItem listItem(java.sql.ResultSet rs) throws java.sql.SQLException {
+        return new GameListItem(rs.getLong("id"), rs.getString("status"), rs.getString("result"),
+                rs.getString("termination"), rs.getString("category"), rs.getString("time_control"), rs.getBoolean("rated"),
+                rs.getString("source"), new GameView.Player(rs.getLong("w_id"), rs.getString("w_username"), rs.getString("w_name")),
+                new GameView.Player(rs.getLong("b_id"), rs.getString("b_username"), rs.getString("b_name")), rs.getInt("ply_count"),
+                rs.getTimestamp("played_at").toInstant(), (Integer) rs.getObject("white_rating_delta"),
+                (Integer) rs.getObject("black_rating_delta"), (Long) rs.getObject("tournament_pairing_id"),
+                GameView.Opening.of(rs.getString("opening_eco"), rs.getString("opening_name")), rs.getString("fen"));
     }
 
     /** Finished games of one opening family, newest first, optionally in one time category. */
@@ -216,13 +232,7 @@ public class GameService {
                           AND (CAST(:category AS VARCHAR) IS NULL OR g.category = :category)
                         ORDER BY g.played_at DESC, g.id DESC LIMIT :limit""")
                 .param("family", family).param("category", category == null ? null : category.name()).param("limit", limit)
-                .query((rs, row) -> new GameListItem(rs.getLong("id"), rs.getString("status"), rs.getString("result"),
-                        rs.getString("termination"), rs.getString("category"), rs.getString("time_control"), rs.getBoolean("rated"),
-                        rs.getString("source"), new GameView.Player(rs.getLong("w_id"), rs.getString("w_username"), rs.getString("w_name")),
-                        new GameView.Player(rs.getLong("b_id"), rs.getString("b_username"), rs.getString("b_name")), rs.getInt("ply_count"),
-                        rs.getTimestamp("played_at").toInstant(), (Integer) rs.getObject("white_rating_delta"),
-                        (Integer) rs.getObject("black_rating_delta"), (Long) rs.getObject("tournament_pairing_id"),
-                        GameView.Opening.of(rs.getString("opening_eco"), rs.getString("opening_name"))))
+                .query((rs, row) -> listItem(rs))
                 .list();
     }
 
@@ -279,6 +289,8 @@ public class GameService {
         } else {
             game.status = GameStatus.REJECTED;
         }
+        // The tournament reads the game with SQL when it hears about the change.
+        games.saveAndFlush(game);
         changed(game);
         return view(game);
     }

@@ -149,7 +149,7 @@ function Clock({ game, control }: { game: Game; control: [number, number, number
   const playerOf = (side: Side): PlayerRef => (side === 'WHITE' ? game.white : game.black);
 
   return (
-    <main className="grid h-dvh select-none grid-rows-[1fr_auto_1fr] bg-ink text-snow">
+    <main className="grid h-dvh select-none grid-rows-[1fr_auto_1fr] bg-table-deep text-ivory">
       {halves.map((side, index) => {
         const left = timeLeft(state, side, now);
         const running = state.running === side;
@@ -159,8 +159,8 @@ function Clock({ game, control }: { game: Game; control: [number, number, number
           <button key={side} type="button" onClick={() => tap(side)} disabled={!!state.flagged}
             aria-label={`${name}, ${formatClock(left)}${running ? ', klokken går' : ''}`}
             className={`flex flex-col items-center justify-center gap-2 transition-colors ${index === 0 ? 'rotate-180' : ''} ${
-              flagged ? 'bg-berry text-snow' : running ? 'bg-birch text-ink' : 'bg-spruce text-snow/80'}`}>
-            <span className="text-lg font-semibold">{name} <span className="font-normal">({side === 'WHITE' ? 'hvit' : 'svart'})</span></span>
+              flagged ? 'bg-berry text-white' : running ? 'bg-birch text-ink' : 'bg-panel text-ivory/75'}`}>
+            <span className="max-w-full truncate px-4 text-xl font-bold">{name} <span className="font-normal">({side === 'WHITE' ? 'hvit' : 'svart'})</span></span>
             <span className={`tabular font-extrabold leading-none ${left < 20_000 && running ? 'text-berry' : ''}`}
               style={{ fontSize: 'clamp(4rem, 22vw, 11rem)' }}>{formatClock(left)}</span>
             {flagged && <span className="text-xl font-extrabold">Tiden er ute</span>}
@@ -172,15 +172,15 @@ function Clock({ game, control }: { game: Game; control: [number, number, number
           : half;
       })}
       {state.flagged && (
-        <div role="alertdialog" aria-labelledby="flag-title" className="fixed inset-x-4 top-1/2 -translate-y-1/2 rounded-lg bg-snow p-5 text-ink shadow-xl">
+        <div role="alertdialog" aria-labelledby="flag-title" className="fixed inset-x-4 top-1/2 -translate-y-1/2 rounded-lg rise bg-ivory p-6 text-ink shadow-[0_30px_60px_rgb(0_0_0/0.6)]">
           <h2 id="flag-title" className="text-xl font-extrabold">Tiden er ute for {playerOf(state.flagged).displayName}</h2>
-          <p className="mt-1 text-slate">Registrer resultatet, eller lukk klokken hvis dere avtaler noe annet.</p>
+          <p className="mt-1 text-ink/75">Registrer resultatet, eller lukk klokken hvis dere avtaler noe annet.</p>
           <div className="mt-4 flex flex-wrap gap-3">
             <button type="button" disabled={finishing} onClick={() => state.flagged && void registerTimeout(state.flagged)}
-              className="rounded-md bg-berry px-4 py-2.5 font-semibold text-snow">
+              className="press rounded-xl bg-berry px-5 py-3 font-bold text-white">
               Registrer: {playerOf(state.flagged === 'WHITE' ? 'BLACK' : 'WHITE').displayName} vant på tid
             </button>
-            <Link to={`/matches/${game.id}`} className="rounded-md border border-mist px-4 py-2.5 font-semibold">Lukk klokken</Link>
+            <Link to={`/matches/${game.id}`} className="press rounded-xl border-2 border-ink/25 px-5 py-3 font-bold">Lukk klokken</Link>
           </div>
           <div className="mt-3"><ErrorNotice error={finishError} /></div>
         </div>
@@ -192,15 +192,15 @@ function Clock({ game, control }: { game: Game; control: [number, number, number
 function Controls({ state, onStart, onPause, onResume, onFlip, gameId, unsynced }: {
   state: ClockState; onStart: () => void; onPause: () => void; onResume: () => void; onFlip: () => void; gameId: number; unsynced: boolean;
 }) {
-  const button = 'rounded-md border border-snow/30 px-4 py-2 text-sm font-semibold';
+  const button = 'press min-h-12 rounded-xl bg-raise px-5 py-2 font-bold inline-flex items-center';
   return (
-    <div className="flex flex-wrap items-center justify-center gap-3 bg-ink px-3 py-3">
-      {!state.started && <button type="button" className={`${button} bg-berry`} onClick={onStart}>Start klokken</button>}
+    <div className="flex flex-wrap items-center justify-center gap-3 bg-table-deep px-3 py-3">
+      {!state.started && <button type="button" className={`${button} bg-brass! text-ink`} onClick={onStart}>Start klokken</button>}
       {state.running && <button type="button" className={button} onClick={onPause}>Pause</button>}
-      {state.paused && !state.running && !state.flagged && <button type="button" className={`${button} bg-berry`} onClick={onResume}>Fortsett</button>}
+      {state.paused && !state.running && !state.flagged && <button type="button" className={`${button} bg-brass! text-ink`} onClick={onResume}>Fortsett</button>}
       <button type="button" className={button} onClick={onFlip}>Bytt side</button>
       <Link to={`/matches/${gameId}`} className={button}>Lukk</Link>
-      <p className="w-full text-center text-xs text-snow/70" role="status">
+      <p className="w-full text-center text-xs text-sage" role="status">
         {!state.started ? 'Svart trykker for å starte hvits klokke.'
           : needsSide(state) ? 'Klokken står. Den som nettopp trakk, trykker på sin side for å starte motstanderens klokke.'
             : unsynced ? 'Ikke lagret ennå – prøver igjen.' : 'Vises på TV-en.'}
@@ -278,5 +278,5 @@ function Centered({ children }: { children: React.ReactNode }) {
 }
 
 function BackLink({ id }: { id: number }) {
-  return <Link to={`/matches/${id}`} className="font-semibold text-spruce underline">Til partiet</Link>;
+  return <Link to={`/matches/${id}`} className="font-bold text-brass underline">Til partiet</Link>;
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { greeting, initial, PLAYER_COLOURS, playerColour } from './players';
+import { greeting, initial, PLAYER_COLOURS, PLAYER_TINTS, playerColour, playerTint } from './players';
 
 describe('player identity', () => {
   it('gives each id the same colour every time', () => {
@@ -7,6 +7,7 @@ describe('player identity', () => {
     expect(playerColour(3)).toBe(PLAYER_COLOURS[3]);
     expect(playerColour(11)).toBe(PLAYER_COLOURS[3]);
     expect(playerColour(-1)).toBe(PLAYER_COLOURS[7]);
+    expect(playerTint(11)).toBe(PLAYER_TINTS[3]);
   });
 
   it('takes the first letter, Norwegian letters included', () => {

@@ -1,8 +1,10 @@
+import { Repeat2 } from 'lucide-react';
 import { useState } from 'react';
 import { useNavigate } from 'react-router';
 import { api, ApiError } from '../lib/api';
 import { wasClockPhone } from '../lib/clockPhone';
 import type { Game } from '../lib/types';
+import { rememberAnswer } from '../lib/useApi';
 import { Button, ErrorNotice } from './ui';
 
 /** Whether these two can simply play again: a game over the board, over, and not part of a tournament. */
@@ -25,6 +27,7 @@ export function Rematch({ game }: { game: Game }) {
     setError(null);
     try {
       const next = await api.post<Game>(`/api/games/${game.id}/rematch`, {});
+      rememberAnswer(`/api/games/${next.id}`, next);
       navigate(next.timeControl && wasClockPhone(game.id) ? `/matches/${next.id}/klokke` : `/matches/${next.id}`);
     } catch (e) {
       setError(e as ApiError);
@@ -34,9 +37,9 @@ export function Rematch({ game }: { game: Game }) {
   }
 
   return (
-    <section aria-label="Omkamp" className="flex flex-col items-center gap-2 text-center">
-      <Button variant="primary" disabled={busy} onClick={() => void start()}>Omkamp</Button>
-      <p className="text-slate">{game.timeControl ? 'Samme tid' : 'Samme spillere'}, byttede farger: {game.black.displayName} får hvit.</p>
+    <section aria-label="Omkamp" className="-mt-2 flex flex-wrap items-center justify-center gap-x-5 gap-y-2 text-center">
+      <Button variant="primary" size="lg" disabled={busy} onClick={() => void start()}><Repeat2 size={24} aria-hidden="true" />Omkamp</Button>
+      <p className="text-sage">{game.timeControl ? 'Samme tid' : 'Samme spillere'}, byttede farger: {game.black.displayName} får hvit.</p>
       <ErrorNotice error={error} />
     </section>
   );

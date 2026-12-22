@@ -10,6 +10,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import no.sjakkportal.game.AnalysisRescorer;
+import no.sjakkportal.game.AnalysisService;
 import no.sjakkportal.support.ApiIntegrationTest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -106,8 +107,23 @@ class AnalysisScoringApiTest extends ApiIntegrationTest {
         // 3...Nf6 allowed mate in one: the browser called it "good", the evaluations say blunder.
         assertThat(saved.get("moves").get(5).get("classification").asText()).isEqualTo("BLUNDER");
         assertThat(saved.get("blackBlunders").asInt()).isEqualTo(1);
-        // The engine's own choices stay "best".
-        assertThat(saved.get("moves").get(0).get("classification").asText()).isEqualTo("BEST");
+        // The engine's own choices stay "best" once the game has left the opening book.
+        assertThat(saved.get("moves").get(6).get("classification").asText()).isEqualTo("BEST");
+    }
+
+    @Test
+    void openingMovesFromTheBookAreMarkedAsTheory() throws Exception {
+        JsonNode moves = save(scholarsMate(), analysis(80, "GOOD")).get("moves");
+        assertThat(moves.get(0).get("classification").asText()).isEqualTo("BOOK");
+        assertThat(moves.get(1).get("classification").asText()).isEqualTo("BOOK");
+        // A mistake is a mistake even if the opening has a name.
+        assertThat(moves.get(5).get("classification").asText()).isEqualTo("BLUNDER");
+    }
+
+    @Test
+    void aBrowserCannotCallAnyMoveTheory() throws Exception {
+        Map<String, Object> body = analysis(80, "BOOK");
+        assertThat(save(scholarsMate(), body).get("moves").get(5).get("classification").asText()).isEqualTo("BLUNDER");
     }
 
     @Test
@@ -139,7 +155,7 @@ class AnalysisScoringApiTest extends ApiIntegrationTest {
                 .isEqualTo(fresh.get("blackAccuracy").asDouble());
         assertThat(jdbc.queryForObject("SELECT black_blunders FROM game_analysis WHERE game_id = ?", Integer.class, id)).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT black_mistakes FROM game_analysis WHERE game_id = ?", Integer.class, id)).isZero();
-        assertThat(jdbc.queryForObject("SELECT scoring_version FROM game_analysis WHERE game_id = ?", Integer.class, id)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT scoring_version FROM game_analysis WHERE game_id = ?", Integer.class, id)).isEqualTo(AnalysisService.SCORING_VERSION);
         assertThat(getJson("/api/users/" + ola + "/stats").get("averageAccuracy").asDouble())
                 .isEqualTo(Math.round(fresh.get("blackAccuracy").asDouble() * 10) / 10.0);
         // Nothing left to do the second time.
@@ -155,6 +171,6 @@ class AnalysisScoringApiTest extends ApiIntegrationTest {
                 VALUES (?, 'Stockfish', 14, 90, 80, 10, 20, '[]'::jsonb, ?, 1)""", id, kari);
         assertThat(rescorer.rescoreOutdated()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT white_accuracy FROM game_analysis WHERE game_id = ?", Double.class, id)).isEqualTo(90.0);
-        assertThat(jdbc.queryForObject("SELECT scoring_version FROM game_analysis WHERE game_id = ?", Integer.class, id)).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT scoring_version FROM game_analysis WHERE game_id = ?", Integer.class, id)).isEqualTo(AnalysisService.SCORING_VERSION);
     }
 }

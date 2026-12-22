@@ -743,4 +743,313 @@ class TournamentApiTest extends ApiIntegrationTest {
             assertThat(done.at("/champion/username").asText()).isEqualTo("anne");
         }
     }
+
+    /** Someone goes home: the tournament carries on without them, and no rating changes for games never played. */
+    @Nested
+    class LeavingEarly {
+
+        private JsonNode leave(long tournament, String player) throws Exception {
+            MvcResult left = post(token(player), "/api/tournaments/" + tournament + "/leave", Map.of());
+            assertThat(left.getResponse().getStatus()).as(left.getResponse().getContentAsString()).isEqualTo(200);
+            return body(left);
+        }
+
+        private JsonNode standing(JsonNode detail, String player) {
+            for (JsonNode row : detail.get("standings")) {
+                if (row.at("/user/id").asLong() == id(player)) {
+                    return row;
+                }
+            }
+            throw new AssertionError("no standing for " + player);
+        }
+
+        private JsonNode gameOf(long tournament, String player) throws Exception {
+            return openGames(tournament).stream().filter(g -> white(g) == id(player) || black(g) == id(player)).findFirst().orElseThrow();
+        }
+
+        private int ratedGames() {
+            return jdbc.queryForObject("SELECT COALESCE(sum(rated_games), 0) FROM player_rating", Integer.class);
+        }
+
+        private void playEverythingLeft(long tournament) throws Exception {
+            for (int guard = 0; guard < 40; guard++) {
+                List<JsonNode> open = openGames(tournament);
+                if (open.isEmpty()) {
+                    return;
+                }
+                adminReport(open.get(0).get("id").asLong(), "WHITE_WIN");
+            }
+            throw new AssertionError("the tournament never ended");
+        }
+
+        @Test
+        void inARoundRobinTheRemainingGamesAreWalkoversAndTheRoundGoesOn() throws Exception {
+            long tournament = started(tournament("ROUND_ROBIN"), "anne", "bjorn", "cecilie", "dag");
+            long abandoned = gameOf(tournament, "dag").get("id").asLong();
+
+            JsonNode after = leave(tournament, "dag");
+
+            JsonNode pairing = null;
+            for (JsonNode p : after.at("/rounds/0/pairings")) {
+                if (p.at("/white/id").asLong() == id("dag") || p.at("/black/id").asLong() == id("dag")) {
+                    pairing = p;
+                }
+            }
+            assertThat(pairing).isNotNull();
+            assertThat(pairing.get("walkover").asBoolean()).isTrue();
+            assertThat(pairing.get("result").asText()).isEqualTo(pairing.at("/white/id").asLong() == id("dag") ? "BLACK_WIN" : "WHITE_WIN");
+            assertThat(jdbc.queryForObject("SELECT status FROM game WHERE id = ?", String.class, abandoned)).isEqualTo("ABORTED");
+            assertThat(standing(after, "dag").get("withdrawn").asBoolean()).isTrue();
+            assertThat(standing(after, "anne").get("withdrawn").asBoolean()).isFalse();
+            // The other game of the round is untouched, and once it is played the next round starts.
+            assertThat(openGames(tournament)).hasSize(1);
+
+            playEverythingLeft(tournament);
+            JsonNode done = detail(tournament);
+            assertThat(done.get("status").asText()).isEqualTo("FINISHED");
+            assertThat(done.get("rounds")).hasSize(3);
+            assertThat(standing(done, "dag").get("score").asDouble()).isZero();
+            assertThat(standing(done, "dag").get("losses").asInt()).isEqualTo(3);
+            // Three real games between the three who stayed; walkovers never touch the ratings.
+            assertThat(ratedGames()).isEqualTo(6);
+        }
+
+        @Test
+        void leavingAsTheLastOpenGameOfARoundStartsTheNextRoundAtOnce() throws Exception {
+            long tournament = started(tournament("ROUND_ROBIN"), "anne", "bjorn", "cecilie", "dag");
+            long theirs = gameOf(tournament, "dag").get("id").asLong();
+            for (JsonNode game : openGames(tournament)) {
+                if (game.get("id").asLong() != theirs) {
+                    adminReport(game.get("id").asLong(), "DRAW");
+                }
+            }
+            JsonNode after = leave(tournament, "dag");
+            assertThat(after.get("currentRound").asInt()).isEqualTo(2);
+            assertThat(openGames(tournament)).hasSize(1);
+        }
+
+        @Test
+        void aGameAlreadyPlayedAndWaitingForConfirmationStillCounts() throws Exception {
+            long tournament = started(tournament("ROUND_ROBIN"), "anne", "bjorn", "cecilie", "dag");
+            JsonNode game = gameOf(tournament, "dag");
+            boolean dagIsWhite = white(game) == id("dag");
+            report(token("dag"), game.get("id").asLong(), dagIsWhite ? "WHITE_WIN" : "BLACK_WIN");
+            leave(tournament, "dag");
+            String opponent = nameOf(dagIsWhite ? black(game) : white(game));
+            assertThat(post(token(opponent), "/api/games/" + game.get("id").asLong() + "/confirm", Map.of()).getResponse().getStatus()).isEqualTo(200);
+            assertThat(standing(detail(tournament), "dag").get("score").asDouble()).isEqualTo(1.0);
+        }
+
+        @Test
+        void aResultRejectedAfterThePlayerLeftBecomesAWalkoverInsteadOfAGameNobodyCanPlay() throws Exception {
+            long tournament = started(tournament("ROUND_ROBIN"), "anne", "bjorn", "cecilie", "dag");
+            JsonNode game = gameOf(tournament, "dag");
+            boolean dagIsWhite = white(game) == id("dag");
+            report(token("dag"), game.get("id").asLong(), "DRAW");
+            leave(tournament, "dag");
+            String opponent = nameOf(dagIsWhite ? black(game) : white(game));
+            assertThat(post(token(opponent), "/api/games/" + game.get("id").asLong() + "/reject", Map.of("reason", "Feil")).getResponse().getStatus())
+                    .isEqualTo(200);
+            assertThat(standing(detail(tournament), opponent).get("score").asDouble()).isEqualTo(1.0);
+            assertThat(openGames(tournament)).hasSize(1);
+        }
+
+        @Test
+        void aGameInProgressMustBeEndedFirst() throws Exception {
+            long tournament = started(tournament("ROUND_ROBIN"), "anne", "bjorn", "cecilie", "dag");
+            long game = gameOf(tournament, "dag").get("id").asLong();
+            post(token("dag"), "/api/games/" + game + "/start", Map.of());
+            MvcResult refused = post(token("dag"), "/api/tournaments/" + tournament + "/leave", Map.of());
+            assertThat(refused.getResponse().getStatus()).isEqualTo(409);
+            assertThat(body(refused).get("code").asText()).isEqualTo(ErrorCode.TOURNAMENT_GAME_IN_PROGRESS.code());
+            assertThat(standing(detail(tournament), "dag").get("withdrawn").asBoolean()).isFalse();
+        }
+
+        @Test
+        void whenEveryoneButOneHasGoneTheTournamentEnds() throws Exception {
+            long tournament = started(tournament("ROUND_ROBIN"), "anne", "bjorn", "cecilie");
+            leave(tournament, "bjorn");
+            JsonNode done = leave(tournament, "cecilie");
+            assertThat(done.get("status").asText()).isEqualTo("FINISHED");
+            assertThat(done.at("/champion/id").asLong()).isEqualTo(id("anne"));
+            assertThat(ratedGames()).isZero();
+        }
+
+        @Test
+        void twoAbsentPlayersGetNothingFromMeetingEachOther() throws Exception {
+            long tournament = started(tournament("ROUND_ROBIN"), "anne", "bjorn", "cecilie", "dag");
+            leave(tournament, "cecilie");
+            leave(tournament, "dag");
+            playEverythingLeft(tournament);
+            JsonNode done = detail(tournament);
+            assertThat(done.get("status").asText()).isEqualTo("FINISHED");
+            assertThat(standing(done, "cecilie").get("score").asDouble()).isZero();
+            assertThat(standing(done, "dag").get("score").asDouble()).isZero();
+        }
+
+        @Test
+        void aSwissPairsTheNextRoundsWithoutThem() throws Exception {
+            Map<String, Object> config = tournament("SWISS");
+            config.put("rounds", 3);
+            long tournament = started(config, "anne", "bjorn", "cecilie", "dag", "eva", "frode");
+            leave(tournament, "frode");
+            for (JsonNode game : openGames(tournament)) {
+                adminReport(game.get("id").asLong(), "WHITE_WIN");
+            }
+            JsonNode second = detail(tournament).at("/rounds/1");
+            int seats = 0;
+            for (JsonNode pairing : second.get("pairings")) {
+                assertThat(pairing.at("/white/id").asLong()).isNotEqualTo(id("frode"));
+                assertThat(pairing.at("/black/id").asLong()).isNotEqualTo(id("frode"));
+                seats += pairing.get("bye").asBoolean() ? 1 : 2;
+            }
+            assertThat(seats).isEqualTo(5);
+            playEverythingLeft(tournament);
+            assertThat(detail(tournament).get("status").asText()).isEqualTo("FINISHED");
+        }
+
+        @Test
+        void aSwissEndsWhenOnlyOnePlayerIsLeft() throws Exception {
+            Map<String, Object> config = tournament("SWISS");
+            config.put("rounds", 3);
+            long tournament = started(config, "anne", "bjorn", "cecilie", "dag");
+            for (String player : new String[] {"bjorn", "cecilie", "dag"}) {
+                leave(tournament, player);
+            }
+            assertThat(detail(tournament).get("status").asText()).isEqualTo("FINISHED");
+        }
+
+        @Test
+        void inAKnockoutTheOpponentGoesThrough() throws Exception {
+            long tournament = started(tournament("SINGLE_ELIMINATION"), "anne", "bjorn", "cecilie", "dag");
+            JsonNode game = gameOf(tournament, "dag");
+            long opponent = white(game) == id("dag") ? black(game) : white(game);
+            JsonNode after = leave(tournament, "dag");
+            boolean through = false;
+            for (JsonNode match : after.get("bracket")) {
+                through |= match.at("/winner/id").asLong() == opponent;
+            }
+            assertThat(through).isTrue();
+            playEverythingLeft(tournament);
+            assertThat(detail(tournament).get("status").asText()).isEqualTo("FINISHED");
+        }
+
+        @Test
+        void inAKnockoutAPlayerWhoAlreadyWonGivesTheNextMatchAway() throws Exception {
+            long tournament = started(tournament("SINGLE_ELIMINATION"), "anne", "bjorn", "cecilie", "dag");
+            JsonNode first = openGames(tournament).get(0);
+            adminReport(first.get("id").asLong(), "WHITE_WIN");
+            leave(tournament, nameOf(white(first)));
+            adminReport(openGames(tournament).get(0).get("id").asLong(), "WHITE_WIN");
+            JsonNode done = detail(tournament);
+            assertThat(done.get("status").asText()).isEqualTo("FINISHED");
+            assertThat(done.at("/champion/id").asLong()).isNotEqualTo(white(first));
+        }
+
+        @Test
+        void inADoubleKnockoutBothChancesAreGone() throws Exception {
+            long tournament = started(tournament("DOUBLE_ELIMINATION"), "anne", "bjorn", "cecilie", "dag");
+            leave(tournament, "dag");
+            playEverythingLeft(tournament);
+            JsonNode done = detail(tournament);
+            assertThat(done.get("status").asText()).isEqualTo("FINISHED");
+            assertThat(standing(done, "dag").get("eliminated").asBoolean()).isTrue();
+            assertThat(standing(done, "dag").get("wins").asInt()).isZero();
+        }
+
+        @Test
+        void aKnockoutEndsEvenIfEveryoneLeaves() throws Exception {
+            long tournament = started(tournament("DOUBLE_ELIMINATION"), "anne", "bjorn", "cecilie", "dag");
+            leave(tournament, "anne");
+            leave(tournament, "bjorn");
+            leave(tournament, "cecilie");
+            assertThat(detail(tournament).get("status").asText()).isEqualTo("FINISHED");
+            assertThat(detail(tournament).at("/champion/id").asLong()).isEqualTo(id("dag"));
+        }
+
+        @Test
+        void aDrawnKnockoutGameNeedsNoTieBreakOnceAPlayerHasLeft() throws Exception {
+            long tournament = started(tournament("SINGLE_ELIMINATION"), "anne", "bjorn");
+            JsonNode game = openGames(tournament).get(0);
+            report(token("bjorn"), game.get("id").asLong(), "DRAW");
+            leave(tournament, "bjorn");
+            post(token("anne"), "/api/games/" + game.get("id").asLong() + "/confirm", Map.of());
+            JsonNode done = detail(tournament);
+            assertThat(done.get("status").asText()).isEqualTo("FINISHED");
+            assertThat(done.at("/champion/id").asLong()).isEqualTo(id("anne"));
+        }
+
+        @Test
+        void anArenaTakesNoMoreGamesWithThem() throws Exception {
+            Map<String, Object> config = tournament("ARENA");
+            config.put("startsAt", Instant.now().minusSeconds(60).toString());
+            config.put("endsAt", Instant.now().plusSeconds(3600).toString());
+            long tournament = started(config, "anne", "bjorn", "cecilie");
+            leave(tournament, "cecilie");
+            MvcResult refused = post(adminToken, "/api/tournaments/" + tournament + "/arena-games",
+                    Map.of("whiteId", id("anne"), "blackId", id("cecilie"), "result", "WHITE_WIN"));
+            assertThat(body(refused).get("code").asText()).isEqualTo(ErrorCode.TOURNAMENT_NOT_PARTICIPANT.code());
+            assertThat(standing(detail(tournament), "cecilie").get("withdrawn").asBoolean()).isTrue();
+        }
+
+        @Test
+        void anAdminCanTakeSomeoneOutAndItIsWrittenDown() throws Exception {
+            long tournament = started(tournament("ROUND_ROBIN"), "anne", "bjorn", "cecilie");
+            MvcResult removed = mvc.perform(as(org.springframework.test.web.servlet.request.MockMvcRequestBuilders
+                    .delete("/api/tournaments/" + tournament + "/participants/" + id("bjorn")), adminToken)).andReturn();
+            assertThat(removed.getResponse().getStatus()).isEqualTo(200);
+            assertThat(standing(body(removed), "bjorn").get("withdrawn").asBoolean()).isTrue();
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM audit_log WHERE action = 'TOURNAMENT_PLAYER_WITHDRAWN'", Integer.class)).isEqualTo(1);
+        }
+
+        @Test
+        void youCanOnlyLeaveOnceAndOnlyWhatYouAreIn() throws Exception {
+            long tournament = started(tournament("ROUND_ROBIN"), "anne", "bjorn", "cecilie", "dag");
+            leave(tournament, "dag");
+            for (String player : new String[] {"dag", "eva"}) {
+                MvcResult again = post(token(player), "/api/tournaments/" + tournament + "/leave", Map.of());
+                assertThat(body(again).get("code").asText()).as(player).isEqualTo(ErrorCode.TOURNAMENT_NOT_PARTICIPANT.code());
+            }
+            playEverythingLeft(tournament);
+            MvcResult finished = post(token("anne"), "/api/tournaments/" + tournament + "/leave", Map.of());
+            assertThat(body(finished).get("code").asText()).isEqualTo(ErrorCode.TOURNAMENT_INVALID_STATE.code());
+        }
+    }
+
+    @Test
+    void theListShowsThePlayersTheRoundAndTheWinner() throws Exception {
+        long tournament = started(tournament("ROUND_ROBIN"), "anne", "bjorn", "cecilie");
+        JsonNode row = body(mvc.perform(as(get("/api/tournaments"), adminToken)).andReturn()).get(0);
+        assertThat(row.get("players")).hasSize(3);
+        assertThat(row.get("totalRounds").asInt()).isEqualTo(3);
+        assertThat(row.get("currentRound").asInt()).isEqualTo(1);
+        assertThat(row.hasNonNull("champion")).isFalse();
+
+        for (int round = 1; round <= 3; round++) {
+            for (JsonNode game : openGames(tournament)) {
+                adminReport(game.get("id").asLong(), white(game) == id("cecilie") || black(game) != id("cecilie") ? "WHITE_WIN" : "BLACK_WIN");
+            }
+        }
+        row = body(mvc.perform(as(get("/api/tournaments"), adminToken)).andReturn()).get(0);
+        assertThat(row.at("/champion/id").asLong()).isEqualTo(id("cecilie"));
+
+        // Correcting results after the end can change the winner, and the list must not remember the old one.
+        for (JsonNode round : detail(tournament).get("rounds")) {
+            for (JsonNode pairing : round.get("pairings")) {
+                JsonNode game = pairing.get("currentGame");
+                if (game == null || game.isNull()) {
+                    continue;
+                }
+                boolean cecilie = white(game) == id("cecilie") || black(game) == id("cecilie");
+                String result = cecilie ? (white(game) == id("cecilie") ? "BLACK_WIN" : "WHITE_WIN") : (white(game) == id("anne") ? "WHITE_WIN" : "BLACK_WIN");
+                if (!result.equals(game.get("result").asText())) {
+                    MvcResult corrected = post(adminToken, "/api/admin/games/" + game.get("id").asLong() + "/correct",
+                            Map.of("result", result, "reason", "Feil vinner"));
+                    assertThat(corrected.getResponse().getStatus()).as(corrected.getResponse().getContentAsString()).isEqualTo(200);
+                }
+            }
+        }
+        row = body(mvc.perform(as(get("/api/tournaments"), adminToken)).andReturn()).get(0);
+        assertThat(row.at("/champion/id").asLong()).isEqualTo(id("anne"));
+    }
 }

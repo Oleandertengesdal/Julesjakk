@@ -1,23 +1,32 @@
+import { useRef } from 'react';
 import { winPercent } from '../analysis/evaluation';
 import type { Score } from '../analysis/uci';
 
-/** Vertical bar: birch for White's share of the winning chances, walnut for Black's. */
+/**
+ * Vertical bar: birch for White's share of the winning chances, dark for Black's. While a new position is
+ * being worked out it stays where it was, a little dimmed, rather than jumping to the middle and back.
+ */
 export function EvalBar({ score, orientation = 'white', className = '' }: { score: Score | null; orientation?: 'white' | 'black'; className?: string }) {
-  const white = score ? winPercent(score) : 50;
-  const label = score ? scoreLabel(score) : '…';
-  const whiteOnBottom = orientation === 'white';
+  const known = useRef<Score | null>(null);
+  if (score) known.current = score;
+  const shown = score ?? known.current;
+  const white = shown ? winPercent(shown) : 50;
+  const label = shown ? scoreLabel(shown) : '';
+  const whiteBelow = orientation === 'white';
+  const labelBelow = (white >= 50) === whiteBelow;
   return (
     <div
-      className={`relative flex w-6 flex-col overflow-hidden rounded-sm bg-walnut ${whiteOnBottom ? 'justify-end' : 'justify-start'} ${className}`}
+      className={`relative w-full overflow-hidden rounded-[3px] bg-[#2b1d12] shadow-[0_0_0_2px_#2f1c10] transition-opacity duration-300 ${score || !shown ? '' : 'opacity-70'} ${className}`}
       role="meter"
       aria-label="Stilling"
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={Math.round(white)}
-      aria-valuetext={label}
+      aria-valuetext={label || 'Regner'}
     >
-      <div className="w-full bg-birch transition-[height] duration-500" style={{ height: `${white}%` }} />
-      <span className={`absolute left-0 right-0 text-center text-[10px] font-bold tabular ${white >= 50 ? (whiteOnBottom ? 'bottom-1 text-walnut' : 'top-1 text-walnut') : (whiteOnBottom ? 'top-1 text-birch' : 'bottom-1 text-birch')}`}>
+      <div className={`absolute inset-0 bg-birch transition-transform duration-500 ease-settle ${whiteBelow ? 'origin-bottom' : 'origin-top'}`} style={{ transform: `scaleY(${white / 100})` }} />
+      <div className="absolute inset-x-0 top-1/2 h-px bg-berry/70" aria-hidden="true" />
+      <span className={`absolute inset-x-0 text-center text-[0.62rem] font-bold tabular ${labelBelow ? 'bottom-1' : 'top-1'} ${white >= 50 ? 'text-ink' : 'text-birch'}`}>
         {label}
       </span>
     </div>

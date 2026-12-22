@@ -244,4 +244,87 @@ class StatisticsApiTest extends ApiIntegrationTest {
         assertThat(body(mvc.perform(as(get("/api/users/987654/stats"), kariToken)).andReturn()).get("code").asText())
                 .isEqualTo(ErrorCode.USER_NOT_FOUND.code());
     }
+
+    @Test
+    void honoursNotWonYetShowHowFarThePlayerHasCome() throws Exception {
+        playSeason();
+        JsonNode stats = getJson("/api/users/" + kari + "/stats");
+        Map<String, JsonNode> goals = new HashMap<>();
+        stats.get("badgeGoals").forEach(g -> goals.put(g.get("code").asText(), g));
+        assertThat(goals.get("FIFTY_GAMES").get("have").asInt()).isEqualTo(13);
+        assertThat(goals.get("FIFTY_GAMES").get("goal").asInt()).isEqualTo(50);
+        assertThat(goals.get("BLACK_KNIGHT").get("have").asInt()).isEqualTo(1);
+        // Nothing is both won and still to win.
+        stats.get("badges").forEach(b -> assertThat(goals).doesNotContainKey(b.get("code").asText()));
+        assertThat(getJson("/api/users/" + per + "/stats?category=RAPID").get("badgeGoals")).isNotEmpty();
+    }
+
+    @Test
+    void checkmatesCountTowardsTheProfileAndTheMateBadges() throws Exception {
+        Map<String, Object> body = new HashMap<>();
+        body.put("whiteId", kari);
+        body.put("blackId", ola);
+        body.put("result", "WHITE_WIN");
+        body.put("category", "RAPID");
+        body.put("pgn", "1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0");
+        assertThat(mvc.perform(as(jsonPost("/api/games", body), adminToken)).andReturn().getResponse().getStatus()).isEqualTo(201);
+        JsonNode stats = getJson("/api/users/" + kari + "/stats");
+        assertThat(stats.get("checkmates").asInt()).isEqualTo(1);
+        List<String> codes = new ArrayList<>();
+        stats.get("badges").forEach(b -> codes.add(b.get("code").asText()));
+        assertThat(codes).contains("QUICK_MATE").doesNotContain("MATE_5");
+        assertThat(getJson("/api/users/" + ola + "/stats").get("checkmates").asInt()).isZero();
+    }
+
+    @Test
+    void aGameInRomjulenEarnsTheChristmasBadge() throws Exception {
+        long id = game(kari, ola, "DRAW", "RAPID");
+        jdbc.update("UPDATE game SET played_at = '2025-12-24T20:00:00+01:00' WHERE id = ?", id);
+        List<String> codes = new ArrayList<>();
+        getJson("/api/users/" + kari + "/stats").get("badges").forEach(b -> codes.add(b.get("code").asText()));
+        assertThat(codes).contains("CHRISTMAS");
+        jdbc.update("UPDATE game SET played_at = '2025-12-23T20:00:00+01:00' WHERE id = ?", id);
+        codes.clear();
+        getJson("/api/users/" + kari + "/stats").get("badges").forEach(b -> codes.add(b.get("code").asText()));
+        assertThat(codes).doesNotContain("CHRISTMAS");
+    }
+
+    @Test
+    void gradesOfOwnMovesAreCountedFromAnalysedGames() throws Exception {
+        long id = game(kari, ola, "WHITE_WIN", "RAPID");
+        jdbc.update("""
+                INSERT INTO game_analysis (game_id, engine, depth, white_accuracy, black_accuracy, white_acpl, black_acpl, moves, submitted_by)
+                VALUES (?, 'Stockfish', 16, 92.5, 40, 12, 150, '[{"ply":1,"classification":"BOOK"},{"ply":2,"classification":"BLUNDER"},
+                    {"ply":3,"classification":"BRILLIANT"},{"ply":4,"classification":"BEST"},{"ply":5,"classification":"BRILLIANT"}]'::jsonb, ?)""", id, kari);
+        assertThat(getJson("/api/users/" + kari + "/stats").get("moveGrades").toString()).isEqualTo("{\"BOOK\":1,\"BRILLIANT\":2}");
+        assertThat(getJson("/api/users/" + ola + "/stats").get("moveGrades").toString()).isEqualTo("{\"BEST\":1,\"BLUNDER\":1}");
+    }
+
+    @Test
+    void finishedTournamentsShowWhereThePlayerEnded() throws Exception {
+        Map<String, Object> config = Map.of("name", "Julecupen", "format", "ROUND_ROBIN", "category", "RAPID");
+        long cup = body(mvc.perform(as(jsonPost("/api/tournaments", config), adminToken)).andReturn()).get("id").asLong();
+        for (long player : new long[] {kari, ola}) {
+            mvc.perform(as(jsonPost("/api/tournaments/" + cup + "/participants", Map.of("userId", player)), adminToken));
+        }
+        mvc.perform(as(jsonPost("/api/tournaments/" + cup + "/start", Map.of()), adminToken));
+        assertThat(getJson("/api/users/" + kari + "/stats").get("placings")).isEmpty();
+        JsonNode game = getJson("/api/tournaments/" + cup).at("/rounds/0/pairings/0/currentGame");
+        String result = game.at("/white/id").asLong() == kari ? "WHITE_WIN" : "BLACK_WIN";
+        mvc.perform(as(jsonPost("/api/games/" + game.get("id").asLong() + "/report", Map.of("result", result)), adminToken));
+        JsonNode placing = getJson("/api/users/" + kari + "/stats").at("/placings/0");
+        assertThat(placing.get("name").asText()).isEqualTo("Julecupen");
+        assertThat(placing.get("rank").asInt()).isEqualTo(1);
+        assertThat(placing.get("players").asInt()).isEqualTo(2);
+        assertThat(getJson("/api/users/" + ola + "/stats").at("/placings/0/rank").asInt()).isEqualTo(2);
+    }
+
+    @Test
+    void gameListsCarryTheLastPositionWhenTheMovesAreKnown() throws Exception {
+        game(kari, ola, "DRAW", "RAPID");
+        assertThat(getJson("/api/games?limit=1").get(0).has("fen")).isFalse();
+        Map<String, Object> body = Map.of("whiteId", kari, "blackId", ola, "result", "DRAW", "category", "RAPID", "pgn", "1. e4 e5 1/2-1/2");
+        mvc.perform(as(jsonPost("/api/games", body), adminToken));
+        assertThat(getJson("/api/games?limit=1").get(0).get("fen").asText()).startsWith("rnbqkbnr/pppp1ppp/8/4p3/4P3/8/PPPP1PPP/RNBQKBNR w");
+    }
 }

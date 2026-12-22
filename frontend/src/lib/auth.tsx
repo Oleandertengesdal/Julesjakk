@@ -2,6 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { api, type SessionResponse } from './api';
 import { disconnectLive } from './live';
 import type { User } from './types';
+import { forgetAnswers } from './useApi';
 
 export interface AuthState {
   user: User | null;
@@ -23,7 +24,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const restoreDone = useRef(false);
 
   useEffect(() => {
-    api.onSessionChange((session) => setUser(session ? (session.user as User) : null));
+    api.onSessionChange((session) => {
+      if (!session) forgetAnswers();
+      setUser(session ? (session.user as User) : null);
+    });
     restoreDone.current = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     // The refresh cookie restores the session after a reload. A server in trouble has not ended the
@@ -49,6 +53,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const login = useCallback(async (username: string, password: string) => {
     const session = await api.post<SessionResponse<User>>('/api/auth/login', { username, password });
+    forgetAnswers();
     api.setAccessToken(session.accessToken);
     setUser(session.user);
     stopRestoring();
@@ -63,6 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       // Nothing left to end on the server.
     } finally {
       disconnectLive();
+      forgetAnswers();
       api.setAccessToken(null);
       setUser(null);
       stopRestoring();

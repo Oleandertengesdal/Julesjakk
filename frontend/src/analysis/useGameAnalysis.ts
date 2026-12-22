@@ -43,8 +43,9 @@ export function useGameAnalysis(game: Game | null, canSave: boolean) {
       const evals: PositionEval[] = [];
       for (let i = 0; i < fens.length; i++) {
         if (cancelled.current) return;
-        const result = await driver.evaluate(fens[i], ANALYSIS_DEPTH);
-        evals.push({ score: result.score, best: result.best });
+        // Two lines: how much better the best move is than the next tells a good move from the only one.
+        const result = await driver.evaluate(fens[i], ANALYSIS_DEPTH, 2);
+        evals.push({ score: result.score, best: result.best, second: result.lines[1]?.score ?? null });
         setProgress((i + 1) / fens.length);
       }
       const summary: AnalysisSummary = summarize(evals, game.moves.map((m, i) => ({ uci: m.uci, fenBefore: fens[i] })), ANALYSIS_DEPTH);

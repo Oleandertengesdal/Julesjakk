@@ -81,6 +81,8 @@ export interface GameListItem {
   blackRatingDelta?: number;
   tournamentPairingId?: number;
   opening?: Opening;
+  /** The last position, when the moves are known. */
+  fen?: string;
 }
 
 export interface MoveResponse {
@@ -143,7 +145,17 @@ export interface PlayerStats {
   bestWin?: { opponent: PlayerRef; opponentRating: number; gameId: number; playedAt: string };
   openingsAsWhite: OpeningRecord[];
   openingsAsBlack: OpeningRecord[];
+  badgeGoals: BadgeGoal[];
+  placings: Placing[];
+  /** The player's own moves in analysed games, by grade. */
+  moveGrades: Record<string, number>;
+  checkmates: number;
 }
+
+/** An honour not won yet: {@code have} of {@code goal}. */
+export interface BadgeGoal extends Badge { have: number; goal: number }
+/** Where the player ended in a finished tournament. */
+export interface Placing { tournamentId: number; name: string; format: TournamentFormat; rank: number; players: number; endedAt: string | null }
 
 export interface OpeningRecord { family: string; games: number; wins: number; draws: number; losses: number }
 
@@ -179,6 +191,7 @@ export type TournamentStatus = 'DRAFT' | 'ACTIVE' | 'FINISHED' | 'CANCELLED';
 export interface TournamentSummary {
   id: number; name: string; format: TournamentFormat; status: TournamentStatus; category: Category;
   timeControl: string | null; participantCount: number; startsAt: string | null; endsAt: string | null; createdAt: string;
+  totalRounds: number | null; currentRound: number; players: PlayerRef[]; champion: PlayerRef | null;
 }
 
 export interface TournamentGame {
@@ -188,7 +201,10 @@ export interface TournamentGame {
 
 export interface Pairing {
   id: number; board: number; white: PlayerRef | null; black: PlayerRef | null; bye: boolean; result: string | null;
-  advancing: PlayerRef | null; currentGame: TournamentGame | null; games: TournamentGame[];
+  advancing: PlayerRef | null;
+  /** Decided without a game, because a player had left. */
+  walkover: boolean;
+  currentGame: TournamentGame | null; games: TournamentGame[];
 }
 
 export interface Round { id: number; bracket: string; number: number; status: string; pairings: Pairing[] }
@@ -196,6 +212,8 @@ export interface Round { id: number; bracket: string; number: number; status: st
 export interface Standing {
   rank: number; user: PlayerRef; score: number; played: number; wins: number; draws: number; losses: number;
   headToHead: number; buchholz: number; sonnebornBerger: number; streak: number; onFire: boolean; eliminated: boolean;
+  /** Went home before the end. */
+  withdrawn: boolean;
 }
 
 export interface BracketMatch { id: number; side: string; round: number; playerA: PlayerRef | null; playerB: PlayerRef | null; winner: PlayerRef | null }
@@ -204,7 +222,7 @@ export interface Tournament {
   id: number; name: string; description: string | null; format: TournamentFormat; status: TournamentStatus;
   category: Category; timeControl: string | null; rated: boolean; drawResolution: string | null;
   totalRounds: number | null; currentRound: number; startsAt: string | null; endsAt: string | null; createdAt: string;
-  participants: { id: number; user: PlayerRef; seed: number; seedRating: number }[];
+  participants: { id: number; user: PlayerRef; seed: number; seedRating: number; withdrawn: boolean }[];
   rounds: Round[]; standings: Standing[]; bracket: BracketMatch[] | null; champion: PlayerRef | null;
 }
 

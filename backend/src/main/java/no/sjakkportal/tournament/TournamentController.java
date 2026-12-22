@@ -79,7 +79,7 @@ public class TournamentController {
     @DeleteMapping("/{id}/participants/{userId}")
     Detail removeParticipant(@PathVariable long id, @PathVariable long userId, @AuthenticationPrincipal CurrentUser user) {
         requireAdmin(user);
-        return tournaments.removeParticipant(id, userId);
+        return tournaments.removeParticipant(user, id, userId);
     }
 
     @PostMapping("/{id}/join")
@@ -89,7 +89,7 @@ public class TournamentController {
 
     @PostMapping("/{id}/leave")
     Detail leave(@PathVariable long id, @AuthenticationPrincipal CurrentUser user) {
-        return tournaments.removeParticipant(id, user.id());
+        return tournaments.removeParticipant(user, id, user.id());
     }
 
     @PostMapping("/{id}/start")

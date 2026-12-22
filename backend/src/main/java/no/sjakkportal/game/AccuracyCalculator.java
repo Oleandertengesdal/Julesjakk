@@ -22,7 +22,7 @@ public final class AccuracyCalculator {
     public static final int INITIAL_CP = 15;
     private static final int CEILING = 1000;
     /** Grades given only by the browser, because they need the move itself and the engine's choice. */
-    static final Set<String> ENGINE_CHOICE_GRADES = Set.of("BEST", "BRILLIANT", "GREAT", "BOOK");
+    static final Set<String> ENGINE_CHOICE_GRADES = Set.of("BEST", "BRILLIANT", "GREAT");
 
     public record Score(Double white, Double black, int whiteAcpl, int blackAcpl) {
     }

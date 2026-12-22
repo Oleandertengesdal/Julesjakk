@@ -4,14 +4,15 @@ import { MemoryRouter } from 'react-router';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../lib/api';
 import { kari, makeGame, makeListItem, makeMatchup, ola } from '../test/fixtures';
-import { mockApi } from '../test/harness';
+import { answerDialog, mockApi } from '../test/harness';
+import { DialogHost } from './Dialogs';
 import { GameList } from './GameList';
 import { MatchupCard } from './MatchupCard';
 import { PendingGames } from './PendingGames';
 import { Delta, Empty, ErrorNotice, Form, LiveDot, PlayerLink } from './ui';
 
 afterEach(() => vi.restoreAllMocks());
-const inRouter = (ui: React.ReactElement) => render(<MemoryRouter>{ui}</MemoryRouter>);
+const inRouter = (ui: React.ReactElement) => render(<MemoryRouter>{ui}<DialogHost /></MemoryRouter>);
 
 describe('GameList', () => {
   it('shows result, rating changes and status, and marks my games', () => {
@@ -40,9 +41,9 @@ describe('PendingGames', () => {
 
   it('rejects with the reason the player gives', async () => {
     const api = mockApi({ post: [['/api/games/17/reject', {}]] });
-    vi.spyOn(window, 'prompt').mockReturnValue('Jeg vant');
     inRouter(<PendingGames games={[makeGame({ status: 'PENDING' })]} onChange={vi.fn()} />);
     await userEvent.click(screen.getByRole('button', { name: 'Avvis' }));
+    await answerDialog(userEvent, 'Avvis', 'Jeg vant');
     expect(api.post).toHaveBeenCalledWith('/api/games/17/reject', { reason: 'Jeg vant' });
   });
 

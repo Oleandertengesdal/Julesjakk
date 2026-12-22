@@ -1,11 +1,11 @@
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router';
-import { Button, ErrorNotice, PageTitle, PlayerBadge, SectionTitle, TextField } from '../components/ui';
+import { SoundToggle } from '../components/match/parts';
+import { Button, ErrorNotice, LinkButton, PageTitle, PlayerBadge, SectionTitle, TextField } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import type { User } from '../lib/types';
 
-const SECTION = 'flex flex-col gap-4 rounded-xl border-2 border-mist bg-card px-5 py-5';
+const SECTION = 'panel flex flex-col gap-5 p-6';
 
 /** Your name (and, for an admin, your username). Players change the name others see; usernames only an admin. */
 function Profile() {
@@ -49,10 +49,10 @@ function Profile() {
         <TextField label="Brukernavn" hint="Det du logger inn med. 3–32 tegn: bokstaver a–z, tall, punktum, bindestrek eller understrek."
           value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" error={error?.fieldErrors.username} />
       ) : (
-        <p className="text-slate">Brukernavnet ditt er <strong className="text-ink">{user.username}</strong>. Vil du bytte det, kan en administrator gjøre det.</p>
+        <p className="text-sage">Brukernavnet ditt er <strong className="text-ivory">{user.username}</strong>. Vil du bytte det, kan en administrator gjøre det.</p>
       )}
       <ErrorNotice error={error} />
-      {saved && <p role="status" className="font-bold text-moss">Lagret.</p>}
+      {saved && <p role="status" className="font-bold text-mint">Lagret.</p>}
       <div><Button type="submit" variant="primary">Lagre navnet</Button></div>
     </form>
   );
@@ -79,22 +79,29 @@ export default function SettingsPage() {
   }
 
   return (
-    <div className="flex max-w-2xl flex-col gap-8">
+    <div className="mx-auto flex max-w-2xl flex-col gap-6">
       <PageTitle>Min profil</PageTitle>
       <Profile />
       <form onSubmit={save} className={SECTION} noValidate aria-labelledby="kontoer">
         <SectionTitle id="kontoer">Kontoer på nett</SectionTitle>
-        <p className="text-slate">Brukes til å kjenne deg igjen når partier importeres fra Lichess eller Chess.com.</p>
+        <p className="text-sage">Brukes til å kjenne deg igjen når partier importeres fra Lichess eller Chess.com.</p>
         <TextField label="Brukernavn på Lichess" value={lichess} onChange={(e) => setLichess(e.target.value)} error={error?.fieldErrors.lichessUsername} />
         <TextField label="Brukernavn på Chess.com" value={chessCom} onChange={(e) => setChessCom(e.target.value)} error={error?.fieldErrors.chessComUsername} />
         <ErrorNotice error={error} />
-        {saved && <p role="status" className="font-bold text-moss">Lagret.</p>}
+        {saved && <p role="status" className="font-bold text-mint">Lagret.</p>}
         <div><Button type="submit" variant="primary">Lagre</Button></div>
       </form>
+      <section className={`${SECTION} flex-row! items-center justify-between`} aria-labelledby="lyd">
+        <div>
+          <h2 id="lyd" className="text-2xl sm:text-3xl">Lyd på trekkene</h2>
+          <p className="mt-1 text-sage">Gjelder bare denne enheten.</p>
+        </div>
+        <SoundToggle />
+      </section>
       <section className={SECTION} aria-labelledby="innlogging">
         <SectionTitle id="innlogging">Passord og innlogging</SectionTitle>
         <div className="flex flex-wrap gap-3">
-          <Link to="/change-password" className="inline-flex min-h-12 items-center rounded-lg border-2 border-felt bg-card px-5 font-bold text-felt hover:bg-felt hover:text-snow">Bytt passord</Link>
+          <LinkButton to="/change-password">Bytt passord</LinkButton>
           <Button variant="quiet" onClick={() => void logout()}>Logg ut</Button>
         </div>
       </section>

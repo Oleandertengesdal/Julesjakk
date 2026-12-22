@@ -6,13 +6,13 @@ export function ResultBar({ whiteWins, draws, blackWins, compact = false }: { wh
   const text = `Hvit vant ${pct(whiteWins)} %, remis ${pct(draws)} %, svart vant ${pct(blackWins)} %`;
   return (
     <div className="w-full">
-      <div className="flex h-4 overflow-hidden rounded-full border-2 border-walnut" role="img" aria-label={text}>
+      <div className="grow-x flex h-4 overflow-hidden rounded-full bg-table-deep" role="img" aria-label={text}>
         <span className="bg-birch" style={{ width: `${pct(whiteWins)}%` }} />
-        <span className="bg-mist" style={{ width: `${pct(draws)}%` }} />
-        <span className="bg-ink" style={{ width: `${pct(blackWins)}%` }} />
+        <span className="bg-walnut" style={{ width: `${pct(draws)}%` }} />
+        <span className="bg-[#120c06]" style={{ width: `${pct(blackWins)}%` }} />
       </div>
       {!compact && (
-        <p className="mt-1 flex justify-between text-sm text-slate" aria-hidden="true">
+        <p className="mt-1 flex justify-between text-sm text-sage" aria-hidden="true">
           <span>Hvit {pct(whiteWins)} %</span><span>Remis {pct(draws)} %</span><span>Svart {pct(blackWins)} %</span>
         </p>
       )}

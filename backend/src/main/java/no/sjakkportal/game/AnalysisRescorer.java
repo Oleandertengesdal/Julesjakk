@@ -24,11 +24,13 @@ public class AnalysisRescorer {
     private final JdbcClient jdbc;
     private final ObjectMapper objectMapper;
     private final TransactionTemplate transactions;
+    private final AnalysisService analyses;
 
-    public AnalysisRescorer(JdbcClient jdbc, ObjectMapper objectMapper, TransactionTemplate transactions) {
+    public AnalysisRescorer(JdbcClient jdbc, ObjectMapper objectMapper, TransactionTemplate transactions, AnalysisService analyses) {
         this.jdbc = jdbc;
         this.objectMapper = objectMapper;
         this.transactions = transactions;
+        this.analyses = analyses;
     }
 
     @EventListener(ApplicationReadyEvent.class)
@@ -80,7 +82,8 @@ public class AnalysisRescorer {
             return true;
         }
         boolean whiteMovesFirst = row.initialFen() == null || row.initialFen().contains(" w ");
-        AnalysisService.Scored scored = AnalysisService.score(moves, row.startCp(), whiteMovesFirst);
+        AnalysisService.Scored scored = AnalysisService.score(moves, row.startCp(), whiteMovesFirst,
+                analyses.bookPlies(gameId, row.initialFen()));
         int[][] c = scored.counts();
         String movesJson;
         try {

@@ -44,6 +44,8 @@ export function explainMove({ fenBefore, san, classification, best, reply, befor
   if (classification === 'GOOD' || classification === 'EXCELLENT') {
     return { headline, detail: legalBest && bestSan !== san ? [`${bestSan} var enda litt bedre.`] : [] };
   }
+  if (classification === 'BRILLIANT' && !san.endsWith('#')) return { headline, detail: ['Et offer som holder: Stockfish ville gjort det samme.'] };
+  if (classification === 'GREAT' && !san.endsWith('#')) return { headline, detail: ['Det eneste gode trekket i stillingen.'] };
   if (!['INACCURACY', 'MISTAKE', 'BLUNDER'].includes(classification)) return { headline, detail: [] };
 
   const detail = [`Stillingen gikk fra ${formatScore(before)} til ${formatScore(after)}.`];

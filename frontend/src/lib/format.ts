@@ -40,6 +40,12 @@ export function resultMark(result: GameResult | undefined | null): string {
   return '–';
 }
 
+/** Points with a half as "½": 0, ½, 1, 2½. */
+export function scoreText(score: number): string {
+  if (Number.isInteger(score)) return String(score);
+  return score < 1 ? '½' : `${Math.floor(score)}½`;
+}
+
 /** Signed rating change with a real minus sign: "+12", "−8", "±0". */
 export function signed(delta: number | null | undefined): string {
   if (delta === null || delta === undefined) return '';

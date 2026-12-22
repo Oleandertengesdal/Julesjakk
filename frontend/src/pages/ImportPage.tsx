@@ -30,19 +30,19 @@ export default function ImportPage() {
   }
 
   return (
-    <div className="max-w-2xl">
+    <div className="mx-auto max-w-2xl">
       <PageTitle>Importer parti</PageTitle>
-      <p className="text-slate">
+      <p className="text-sage">
         Partier mellom to i familien kan hentes fra Lichess eller Chess.com for analyse. De påvirker ikke ratingen.
       </p>
       {!linked && (
-        <p className="mt-4 rounded-md border-l-4 border-birch bg-white px-4 py-3">
+        <p className="well mt-4 px-5 py-4">
           Koble brukernavnet ditt på Lichess eller Chess.com under <Link to="/settings" className="font-semibold underline">innstillinger</Link> først,
           så vi vet hvem du er i partiet.
         </p>
       )}
       <form onSubmit={submit} className="mt-6 flex flex-col gap-5" noValidate>
-        <Tabs label="Kilde" value={mode} onChange={setMode} options={[{ value: 'url', label: 'Lenke til partiet' }, { value: 'pgn', label: 'Lim inn PGN' }]} />
+        <div><Tabs label="Kilde" value={mode} onChange={setMode} options={[{ value: 'url', label: 'Lenke til partiet' }, { value: 'pgn', label: 'Lim inn PGN' }]} /></div>
         {mode === 'url' ? (
           <TextField label="Lenke" type="url" inputMode="url" placeholder="https://lichess.org/AbCd1234" value={url} onChange={(e) => setUrl(e.target.value)}
             hint="Lenker fra lichess.org og chess.com/game/live/… fungerer." />

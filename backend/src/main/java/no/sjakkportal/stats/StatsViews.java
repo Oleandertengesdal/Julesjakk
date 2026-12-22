@@ -29,6 +29,14 @@ public final class StatsViews {
     public record Badge(String code, String title, String description) {
     }
 
+    /** An honour not yet won, and how far along the player is: {@code have} of {@code goal}. */
+    public record BadgeGoal(String code, String title, String description, int have, int goal) {
+    }
+
+    /** Where the player finished in a tournament that is over. */
+    public record Placing(long tournamentId, String name, String format, int rank, int players, Instant endedAt) {
+    }
+
     /** The record against one opponent. */
     public record OpponentRecord(UserRef user, int games, int wins, int draws, int losses) {
     }
@@ -43,7 +51,7 @@ public final class StatsViews {
 
     /**
      * {@code averageAccuracy}, {@code nemesis} and {@code favouriteOpponent} are null when there is nothing to base them on;
-     * {@code bestWin} is left out then.
+     * {@code bestWin} is left out then. {@code moveGrades} counts the player's own moves in analysed games by grade.
      */
     public record PlayerStats(UserRef user, String category, int games, int wins, int draws, int losses, Record asWhite,
                               Record asBlack, Streak currentStreak, int longestWinStreak, List<String> recentForm,
@@ -52,7 +60,9 @@ public final class StatsViews {
                               List<OpponentRecord> opponents,
                               @com.fasterxml.jackson.annotation.JsonInclude(com.fasterxml.jackson.annotation.JsonInclude.Include.NON_NULL)
                               BestWin bestWin,
-                              List<OpeningRecord> openingsAsWhite, List<OpeningRecord> openingsAsBlack) {
+                              List<OpeningRecord> openingsAsWhite, List<OpeningRecord> openingsAsBlack,
+                              List<BadgeGoal> badgeGoals, List<Placing> placings, Map<String, Integer> moveGrades,
+                              int checkmates) {
     }
 
     /** @param gameId null for the starting point */

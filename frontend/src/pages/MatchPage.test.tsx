@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../lib/api';
 import { START_FEN } from '../lib/chess';
@@ -6,7 +6,8 @@ import type { Game } from '../lib/types';
 import { drop } from '../test/boardMock';
 import { analyse, evaluate } from '../test/engineMock';
 import { adminRef, adminUser, kari, kariUser, makeAnalysis, makeGame, makeMatchup, makeUser, ola, olaUser, per, playMoves, SCHOLARS_MATE } from '../test/fixtures';
-import { mockApi, renderPage, type Routes } from '../test/harness';
+import { answerDialog, mockApi, renderPage, type Routes } from '../test/harness';
+import { forgetAnswers } from '../lib/useApi';
 import { emit, resync } from '../test/liveMock';
 import MatchPage from './MatchPage';
 
@@ -67,15 +68,19 @@ describe('a finished game', () => {
 
   it('shows a saved analysis: accuracy, graded moves, turning points and the eval bar', async () => {
     const { user } = await open(finished(), { get: [['/api/games/17/analysis', makeAnalysis()]] });
-    expect(await screen.findByText('96.4 %')).toBeInTheDocument();
-    expect(screen.getByText('61.2 %')).toBeInTheDocument();
+    expect(await screen.findByRole('group', { name: 'Kari, hvit' })).toHaveTextContent('96.4 % nøyaktighet');
+    expect(screen.getByRole('group', { name: 'Ola, svart' })).toHaveTextContent('61.2 % nøyaktighet');
     expect(screen.getByRole('button', { name: 'Nf6, Bukk' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Vendepunkter' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: /3… Nf6/ }));
+    // The blunder is marked on the graph, and the mark leads to it.
+    await user.click(screen.getByRole('button', { name: '3… Nf6, Bukk' }));
     expect(screen.getByText('Nf6 er en bukk.')).toBeInTheDocument();
     expect(screen.getByText('Stillingen gikk fra +0.6 til M1. Nå kan hvit sette matt i 1. Bedre var g6.')).toBeInTheDocument();
-    // The green arrow shows the better move from where the knight stood.
+    // The green arrow shows the better move from where the knight stood, and the sign of the blunder is on the board.
     expect(board('recap-17')).toHaveAttribute('data-arrows', JSON.stringify(['g7g6']));
+    // One tap plays the better move on the board instead.
+    await user.click(screen.getByRole('button', { name: 'Prøv g6' }));
+    expect(screen.getByLabelText('Egen variant')).toHaveTextContent('3… g6');
+    expect(board('recap-17')).toHaveAttribute('data-fen', playMoves('e4', 'e5', 'Bc4', 'Nc6', 'Qh5', 'g6')[5].fen);
     expect(screen.getByRole('meter', { name: 'Stilling' })).toBeInTheDocument();
   });
 
@@ -85,17 +90,14 @@ describe('a finished game', () => {
       moves: long.map((m) => ({ ply: m.ply, cp: 20, mate: null, best: null, classification: 'EXCELLENT' })) });
     await open(finished({ moves: long, plyCount: long.length, currentFen: long.at(-1)!.fen, whiteRatingBefore: 1300, blackRatingBefore: 1250 }),
       { get: [['/api/games/17/analysis', analysis]] });
-    const row = (await screen.findByText('Spilte som (anslag)')).closest('tr')!;
-    const [white, black] = within(row).getAllByRole('cell').map((c) => c.textContent);
-    expect(white).toMatch(/^ca\. \d+$/);
-    expect(Number(white!.slice(4))).toBeGreaterThan(1300);
-    expect(Number(black!.slice(4))).toBeLessThan(1250);
+    const estimate = async (name: string) => Number(/ca\. (\d+)/.exec((await screen.findByRole('group', { name })).textContent!)![1]);
+    expect(await estimate('Kari, hvit')).toBeGreaterThan(1300);
+    expect(await estimate('Ola, svart')).toBeLessThan(1250);
   });
 
   it('withholds the estimate for a short game', async () => {
     await open(finished(), { get: [['/api/games/17/analysis', makeAnalysis()]] });
-    const row = (await screen.findByText('Spilte som (anslag)')).closest('tr')!;
-    expect(within(row).getAllByText('for kort')).toHaveLength(2);
+    expect(await screen.findAllByText('for kort')).toHaveLength(2);
   });
 
   it('lets you play your own moves from any position and see what Stockfish says, then go back', async () => {
@@ -113,8 +115,7 @@ describe('a finished game', () => {
     // Illegal moves are refused.
     act(() => { expect(drop('recap-17', 'e4', 'e6')).toBe(false); });
     // Stockfish's lines can be played straight from the engine tab.
-    await user.click(screen.getByRole('tab', { name: 'Motor' }));
-    const lines = await screen.findAllByRole('button', { name: /^Spill / });
+    const lines = await screen.findAllByRole('button', { name: /^Spill \S+: / });
     await user.click(lines[0]);
     expect(within(screen.getByLabelText('Egen variant')).getAllByRole('button')).toHaveLength(3);
     // Stepping back inside the variation, then leaving it.
@@ -142,15 +143,15 @@ describe('a finished game', () => {
 
   it('runs Stockfish on request and saves the analysis for everyone', async () => {
     const { user, api } = await open(finished(), { put: [['/api/games/17/analysis', {}]] });
-    await user.click(await screen.findByRole('button', { name: 'Analyser med Stockfish' }));
+    await user.click(await screen.findByRole('button', { name: 'Analyser partiet' }));
     expect(evaluate).toHaveBeenCalledTimes(8);
     expect(api.put).toHaveBeenCalledWith('/api/games/17/analysis', expect.objectContaining({ engine: 'Stockfish 19 (lite)', depth: 14 }));
-    expect(await screen.findByRole('table', { name: 'Nøyaktighet' })).toBeInTheDocument();
+    expect(await screen.findByRole('table', { name: 'Trekkene etter kvalitet' })).toBeInTheDocument();
   });
 
   it('reports an analysis that could not be saved', async () => {
     const { user } = await open(finished(), { put: [['/api/games/17/analysis', new ApiError(422, 'CHESS-ANALYSIS-001', 'Analysen passet ikke.', null)]] });
-    await user.click(await screen.findByRole('button', { name: 'Analyser med Stockfish' }));
+    await user.click(await screen.findByRole('button', { name: 'Analyser partiet' }));
     expect(await screen.findByText(/Analysen passet ikke/)).toBeInTheDocument();
   });
 
@@ -205,10 +206,10 @@ describe('a result waiting for confirmation', () => {
   });
 
   it('lets the reporter withdraw it but not confirm it', async () => {
-    vi.spyOn(window, 'prompt').mockReturnValue('Feil resultat');
     const { user, api } = await open(pending(), { post: [['/api/games/17/reject', makeGame({ status: 'REJECTED', rejectionReason: 'Feil resultat' })]] });
     expect(screen.queryByRole('button', { name: 'Bekreft resultatet' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Trekk tilbake' }));
+    await answerDialog(user, 'Trekk tilbake', 'Feil resultat');
     expect(api.post).toHaveBeenCalledWith('/api/games/17/reject', { reason: 'Feil resultat' });
     expect(await screen.findByText('Avvist: Feil resultat')).toBeInTheDocument();
   });
@@ -236,6 +237,9 @@ describe('a live game', () => {
     let accepted = false;
     act(() => { accepted = drop('live-17', 'e2', 'e4'); });
     expect(accepted).toBe(true);
+    // On the board and in the list before the server has said anything.
+    expect(screen.getByRole('button', { name: 'e4' })).toBeInTheDocument();
+    await act(async () => {});
     expect(api.post).toHaveBeenCalledWith('/api/games/17/moves', { move: 'e2e4', expectedPly: 0 });
     expect(await screen.findByRole('button', { name: 'e4' })).toBeInTheDocument();
   });
@@ -281,12 +285,11 @@ describe('a live game', () => {
   });
 
   it('finishes and aborts', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(true);
     const { user, api } = await open(live(), { post: [
       ['/api/games/17/finish', makeGame({ status: 'PENDING', result: 'DRAW', termination: 'AGREEMENT' })],
       ['/api/games/17/abort', live({ status: 'ABORTED' })],
     ] });
-    await user.selectOptions(screen.getByLabelText('Resultat'), 'Remis');
+    await user.click(screen.getByLabelText('Remis'));
     await user.selectOptions(screen.getByLabelText('Hvordan'), 'enighet');
     await user.click(screen.getByRole('button', { name: 'Registrer resultat' }));
     expect(api.post).toHaveBeenCalledWith('/api/games/17/finish', { result: 'DRAW', termination: 'AGREEMENT' });
@@ -294,11 +297,12 @@ describe('a live game', () => {
   });
 
   it('aborts after asking', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true);
     const { user, api } = await open(live(), { post: [['/api/games/17/abort', live({ status: 'ABORTED' })]] });
     await user.click(screen.getByRole('button', { name: 'Avbryt partiet' }));
+    await answerDialog(user, 'Spill videre');
     expect(api.post).not.toHaveBeenCalled();
     await user.click(screen.getByRole('button', { name: 'Avbryt partiet' }));
+    await answerDialog(user, 'Avbryt partiet');
     expect(api.post).toHaveBeenCalledWith('/api/games/17/abort', {});
   });
 
@@ -313,14 +317,14 @@ describe('a live game', () => {
     const { user, api } = await open(live(), { user: adminUser, post: [['/api/admin/games/17/feature', live({ featured: true })]] });
     await user.click(screen.getByRole('button', { name: 'Snu brettet' }));
     expect(board('live-17')).toHaveAttribute('data-orientation', 'black');
-    await user.click(screen.getByRole('tab', { name: 'Motor' }));
+    await user.click(screen.getByRole('switch', { name: /Stockfish/ }));
     expect(await screen.findByRole('meter', { name: 'Stilling' })).toBeInTheDocument();
     // The top three lines, in notation, with an arrow for each first move.
-    expect(await screen.findByRole('list', { name: 'Beste fortsettelser' })).toHaveTextContent('1. a3');
+    await waitFor(() => expect(screen.getByRole('list', { name: 'Beste fortsettelser' })).toHaveTextContent('1. a3'));
     expect(JSON.parse(board('live-17').getAttribute('data-arrows')!)).toHaveLength(3);
     // During a live game the lines are for watching: they cannot be played on the real board.
-    expect(screen.queryByRole('button', { name: /^Spill / })).toBeNull();
-    await user.click(screen.getByRole('tab', { name: 'Trekk' }));
+    expect(screen.queryByRole('button', { name: /^Spill \S+: / })).toBeNull();
+    await user.click(screen.getByRole('switch', { name: /Stockfish/ }));
     expect(screen.queryByRole('meter')).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Vis på TV' }));
     expect(api.post).toHaveBeenCalledWith('/api/admin/games/17/feature', { featured: true });
@@ -332,7 +336,7 @@ describe('a live game', () => {
     for (const player of [kariUser, olaUser]) {
       const { unmount } = await open(started, { user: player });
       await screen.findByTestId('chessboard-live-17');
-      expect(screen.queryByRole('tab', { name: 'Motor' })).toBeNull();
+      expect(screen.queryByRole('switch', { name: /Stockfish/ })).toBeNull();
       expect(screen.queryByRole('meter', { name: 'Stilling' })).toBeNull();
       expect(screen.getByText(/Motoren er skjult for spillerne/)).toBeInTheDocument();
       // They still see the moves.
@@ -344,18 +348,18 @@ describe('a live game', () => {
   it('hides Stockfish from an admin who is one of the players', async () => {
     await open(live(), { user: makeUser(kari, { role: 'ADMIN' }) });
     await screen.findByTestId('chessboard-live-17');
-    expect(screen.queryByRole('tab', { name: 'Motor' })).toBeNull();
+    expect(screen.queryByRole('switch', { name: /Stockfish/ })).toBeNull();
   });
 
   it('shows Stockfish to family members who are watching', async () => {
     const { user } = await open(live(), { user: makeUser(per) });
-    await user.click(screen.getByRole('tab', { name: 'Motor' }));
+    await user.click(screen.getByRole('switch', { name: /Stockfish/ }));
     expect(await screen.findByRole('list', { name: 'Beste fortsettelser' })).toBeInTheDocument();
   });
 
   it('gives the players Stockfish back once the game is over', async () => {
     await open(finished());
-    expect(screen.getByRole('tab', { name: 'Motor' })).toBeInTheDocument();
+    expect(screen.getByRole('switch', { name: /Stockfish/ })).toBeInTheDocument();
   });
 
   it('is read-only for outsiders', async () => {
@@ -373,8 +377,9 @@ describe('a tournament game not yet played', () => {
   it('can be started or have its result reported by the players', async () => {
     const { user, api } = await open(scheduled(), { post: [['/api/games/17/report', makeGame({ status: 'PENDING' })]] });
     expect(screen.getByText('Omspill (lyn)')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Start innspilling' })).toBeInTheDocument();
-    await user.click(screen.getByRole('button', { name: 'Remis' }));
+    expect(screen.getByRole('button', { name: 'Start partiet' })).toBeInTheDocument();
+    await user.click(screen.getByLabelText('Remis'));
+    await user.click(screen.getByRole('button', { name: 'Registrer resultatet' }));
     expect(api.post).toHaveBeenCalledWith('/api/games/17/report', { result: 'DRAW' });
   });
 
@@ -407,8 +412,10 @@ describe('live entry at the board', () => {
 
   it('offers no take-back before the first move, nor to outsiders', async () => {
     await open(live());
-    expect(screen.queryByRole('button', { name: 'Angre siste trekk' })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Angre siste trekk' })).toBeDisabled();
+    cleanup();
     vi.restoreAllMocks();
+    forgetAnswers();
     await open(afterE4(), { user: makeUser(per) });
     expect(screen.queryAllByRole('button', { name: 'Angre siste trekk' })).toHaveLength(0);
   });
@@ -421,17 +428,20 @@ describe('live entry at the board', () => {
     expect(api.get.mock.calls.filter(([p]) => p === '/api/games/17').length).toBeGreaterThan(before);
   });
 
-  it('does not send a second move while the first is still on its way', async () => {
+  it('takes the next move while the first is still on its way', async () => {
     let release: (value: unknown) => void = () => {};
     const { api } = await open(live());
     api.post.mockImplementation(() => new Promise<unknown>((resolve) => { release = resolve; }) as Promise<never>);
-    // The server is slow (waking up); the piece snaps back and the player drags again.
-    act(() => { drop('live-17', 'e2', 'e4'); });
-    let second = true;
-    act(() => { second = drop('live-17', 'e2', 'e4'); });
-    expect(second).toBe(false);
+    act(() => { expect(drop('live-17', 'e2', 'e4')).toBe(true); });
+    act(() => { expect(drop('live-17', 'e2', 'e4')).toBe(false); }); // already played
+    act(() => { expect(drop('live-17', 'e7', 'e5', 'bP')).toBe(true); });
+    expect(board('live-17')).toHaveAttribute('data-fen', playMoves('e4', 'e5')[1].fen);
+    await act(async () => {});
     expect(api.post).toHaveBeenCalledTimes(1);
     await act(async () => { release({}); });
+    expect(api.post).toHaveBeenLastCalledWith('/api/games/17/moves', { move: 'e7e5', expectedPly: 1 });
+    // No fetching of the whole game for every move.
+    expect(api.get.mock.calls.filter(([path]) => path === '/api/games/17')).toHaveLength(1);
   });
 
   it('shows the board from Black\'s side to the Black player', async () => {
@@ -447,35 +457,36 @@ describe('live entry at the board', () => {
 
   it('only offers endings that fit the result, and a draw defaults to agreement', async () => {
     const { user } = await open(live());
+    expect(screen.queryByLabelText('Hvordan')).toBeNull(); // first who won, then how
     const how = () => screen.getByLabelText('Hvordan') as HTMLSelectElement;
     const offered = () => Array.from(how().options).map((o) => o.value);
-    await user.selectOptions(screen.getByLabelText('Resultat'), 'Remis');
+    await user.click(screen.getByLabelText('Remis'));
     expect(how().value).toBe('AGREEMENT');
     expect(offered()).not.toContain('RESIGNATION');
     expect(offered()).toContain('THREEFOLD_REPETITION');
-    await user.selectOptions(screen.getByLabelText('Resultat'), 'Hvit vant');
+    await user.click(screen.getByLabelText('Hvit vant'));
     expect(how().value).toBe('RESIGNATION');
     expect(offered()).not.toContain('AGREEMENT');
     expect(offered()).toContain('TIMEOUT');
   });
 
   it('starts a tournament game over instead of aborting it', async () => {
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(true);
     const { user, api } = await open(afterE4({ tournamentPairingId: 5 }),
       { post: [['/api/games/17/abort', live({ status: 'SCHEDULED', tournamentPairingId: 5 })]] });
     expect(screen.queryByRole('button', { name: 'Avbryt partiet' })).toBeNull();
     await user.click(screen.getByRole('button', { name: 'Start på nytt' }));
-    expect(confirm.mock.calls[0][0]).toMatch(/på nytt/);
+    expect(screen.getByRole('alertdialog')).toHaveTextContent('Starte partiet på nytt?');
+    await answerDialog(user, 'Start på nytt');
     expect(api.post).toHaveBeenCalledWith('/api/games/17/abort', {});
   });
 });
 
 describe('cancelling a rejection', () => {
   it('rejects nothing when the reason prompt is cancelled', async () => {
-    vi.spyOn(window, 'prompt').mockReturnValue(null);
     const { user, api } = await open(makeGame({ status: 'PENDING', registeredBy: kari, whiteRatingDelta: undefined, blackRatingDelta: undefined }),
       { user: olaUser, post: [['/api/games/17/reject', makeGame({ status: 'REJECTED' })]] });
     await user.click(screen.getByRole('button', { name: 'Avvis' }));
+    await answerDialog(user, 'Avbryt');
     expect(api.post).not.toHaveBeenCalled();
   });
 });
@@ -506,7 +517,7 @@ describe('when something goes wrong around a game', () => {
     expect(board('recap-17')).toHaveAttribute('data-fen', initialFen);
     evaluate.mockClear();
     await user.click(screen.getByRole('button', { name: /analys/i }));
-    expect(evaluate).toHaveBeenNthCalledWith(1, initialFen, expect.anything());
+    expect(evaluate).toHaveBeenNthCalledWith(1, initialFen, expect.anything(), 2);
   });
 });
 
@@ -540,6 +551,7 @@ describe('Omkamp', () => {
       const { unmount } = await open(game, { user });
       expect(screen.queryByRole('button', { name: 'Omkamp' })).toBeNull();
       unmount();
+      forgetAnswers();
     }
   });
 
@@ -559,8 +571,59 @@ describe('when the game on the page ends', () => {
     expect(scroll).not.toHaveBeenCalled();
     act(() => emit('/topic/games/17', { type: 'game', game: finished({ status: 'PENDING' }) }));
     expect(scroll).toHaveBeenCalledWith(0, 0);
+    expect(screen.getAllByRole('button', { name: 'Omkamp' })).toHaveLength(1);
+    expect(screen.queryByTestId('chessboard-live-17')).toBeNull();
     scroll.mockClear();
     act(() => emit('/topic/games/17', { type: 'game', game: finished() }));
     expect(scroll).not.toHaveBeenCalled();
+  });
+});
+
+describe('the review keeps still', () => {
+  it('has the evaluation bar beside the board whether or not there is anything to show', async () => {
+    const { user } = await open(finished());
+    const bar = screen.getByRole('meter', { name: 'Stilling' });
+    await user.click(screen.getByRole('switch', { name: /Stockfish/ }));
+    expect(screen.getByRole('meter', { name: 'Stilling' })).toBe(bar); // the same bar, not a new one pushing the board aside
+    await user.click(screen.getByRole('button', { name: 'Forrige trekk' }));
+    expect(screen.getByRole('meter', { name: 'Stilling' })).toBe(bar);
+  });
+
+  it('plays the game through by itself, and stops at the end', async () => {
+    await open(finished());
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(screen.getByRole('button', { name: 'Spill av' })); // at the end: starts from the beginning
+      expect(board('recap-17')).toHaveAttribute('data-fen', START_FEN);
+      act(() => { vi.advanceTimersByTime(1200); });
+      expect(board('recap-17')).toHaveAttribute('data-fen', SCHOLARS_MATE[0].fen);
+      expect(screen.getByRole('button', { name: 'Stopp' })).toBeInTheDocument();
+      for (let i = 0; i < 8; i++) act(() => { vi.advanceTimersByTime(1200); });
+      expect(board('recap-17')).toHaveAttribute('data-fen', SCHOLARS_MATE[6].fen);
+      expect(screen.getByRole('button', { name: 'Spill av' })).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts every kind of move, and each number leads to the moves', async () => {
+    const { user } = await open(finished(), { get: [['/api/games/17/analysis', makeAnalysis()]] });
+    await user.click(await screen.findByRole('button', { name: 'Kari, Beste trekk: 2. Vis på brettet' }));
+    expect(board('recap-17')).toHaveAttribute('data-fen', SCHOLARS_MATE[0].fen);
+    await user.click(screen.getByRole('button', { name: 'Kari, Beste trekk: 2. Vis på brettet' }));
+    expect(board('recap-17')).toHaveAttribute('data-fen', SCHOLARS_MATE[6].fen);
+    expect(screen.getByText('Qxf7# er sjakkmatt.')).toBeInTheDocument();
+  });
+
+  it('can be analysed again by the players, not by others', async () => {
+    const get = [['/api/games/17/analysis', makeAnalysis()]] as Routes;
+    const { user, api, unmount } = await open(finished(), { get, put: [['/api/games/17/analysis', {}]] });
+    await user.click(await screen.findByRole('button', { name: 'Analyser på nytt' }));
+    await waitFor(() => expect(api.put).toHaveBeenCalled());
+    unmount();
+    vi.restoreAllMocks();
+    await open(finished(), { user: makeUser(per), get });
+    await screen.findByRole('table', { name: 'Trekkene etter kvalitet' });
+    expect(screen.queryByRole('button', { name: 'Analyser på nytt' })).toBeNull();
   });
 });

@@ -70,7 +70,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 | PUT | `/api/users/me/accounts` | Player | `lichessUsername`, `chessComUsername` (2–50 characters or empty). Used to match imported games |
 | GET | `/api/users` | Player | Everyone, with ratings |
 | GET | `/api/users/{id}` | Player | One profile |
-| GET | `/api/users/{id}/stats?category=` | Player | Record, accuracy, streaks, nemesis, favourite opponent, badges |
+| GET | `/api/users/{id}/stats?category=` | Player | Record, accuracy, streaks, nemesis, favourite opponent, badges won and still to win (with progress), move grades, tournament placings |
 | GET | `/api/users/{id}/rating-history?category=` | Player | Rating after each rated game |
 | GET | `/api/users/{id}/games?limit=&before=` | Player | Newest first; `limit` 1–100 (default 20); `before` is a game id for paging |
 | GET | `/api/leaderboard?category=` | Player | Ranking for one category, with each player's wins, draws and losses, last five results (`form`) and rating change over 30 days (`change30d`) |
@@ -111,9 +111,9 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 | GET | `/api/tournaments/{id}` | Player | Participants, rounds, pairings, standings or bracket |
 | POST | `/api/tournaments` | Admin | `name`, `description`, `format` (`ROUND_ROBIN`, `DOUBLE_ROUND_ROBIN`, `SWISS`, `SINGLE_ELIMINATION`, `DOUBLE_ELIMINATION`, `ARENA`), `category`, `timeControl`, `rated`, `drawResolution` (knockouts only: `REPLAY`, `BLITZ_PLAYOFF`, `ARMAGEDDON`), `rounds` (Swiss, 1–30; at start no more than players − 1 for an even field or players for an odd one. A Swiss that runs out of rematch-free pairings ends after the last round it could pair), `startsAt`, `endsAt` (arena) |
 | POST | `/api/tournaments/{id}/participants` | Admin | `userId`; adds anyone, including managed players |
-| DELETE | `/api/tournaments/{id}/participants/{userId}` | Admin | Before the start |
+| DELETE | `/api/tournaments/{id}/participants/{userId}` | Admin | Before the start: removes the sign-up. While it is running: withdraws the player, as `leave` does |
 | POST | `/api/tournaments/{id}/join` | Player | Sign up while in DRAFT |
-| POST | `/api/tournaments/{id}/leave` | Player | Withdraw while in DRAFT |
+| POST | `/api/tournaments/{id}/leave` | Player | Before the start: cancels the sign-up. While it is running: goes home early. Games already played count, the rest are walkovers without rating changes (409 `CHESS-TOURN-010` with a game in progress) |
 | POST | `/api/tournaments/{id}/start` | Admin | DRAFT → ACTIVE; creates round 1 or the bracket |
 | POST | `/api/tournaments/{id}/finish` | Admin | Ends an ACTIVE arena (other formats finish by themselves after the last round) |
 | POST | `/api/tournaments/{id}/cancel` | Admin | → CANCELLED; its scheduled and live games are aborted |
@@ -274,7 +274,8 @@ All server-side codes, generated from
 | `CHESS-TOURN-006` | 409 | Pairing not found or result does not fit it | Resultatet passer ikke med oppsettet i turneringen. | A reported result does not belong to this pairing, or the pairing is already decided. |
 | `CHESS-TOURN-007` | 409 | Arena window is not open | Arenaen er ikke åpen akkurat nå. | Arena games can only be registered between the arena's start and end time. |
 | `CHESS-TOURN-008` | 422 | Invalid tournament configuration | Turneringsoppsettet er ugyldig. | A knockout needs a draw rule (and other formats must not have one); an arena needs a start and an end time; Swiss rounds must be 1–30, and when the tournament starts no more than the players can play without a rematch; the end must be after the start. |
-| `CHESS-TOURN-009` | 409 | Player is not registered in this tournament | Spilleren er ikke påmeldt denne turneringen. | The player is not in this tournament. |
+| `CHESS-TOURN-009` | 409 | Player is not registered in this tournament | Spilleren er ikke påmeldt denne turneringen. | The player is not in this tournament, or has already left it. |
+| `CHESS-TOURN-010` | 409 | Player has a game in progress in this tournament | Partiet som pågår, må avsluttes først. Registrer resultatet, og forlat turneringen etterpå. | Leaving a tournament in the middle of a game. Register its result first; a game that was never started is a walkover. |
 
 ### Users, import and rate limiting
 

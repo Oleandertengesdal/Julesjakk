@@ -1,8 +1,14 @@
 import '@testing-library/jest-dom/vitest';
 import { afterEach, vi } from 'vitest';
 import { cleanup, configure } from '@testing-library/react';
+import { clearDialogs } from '../lib/dialogs';
+import { forgetAnswers } from '../lib/useApi';
 
-afterEach(() => cleanup());
+afterEach(() => {
+  cleanup();
+  forgetAnswers();
+  clearDialogs();
+});
 
 // findBy*/waitFor give up after 1 s by default, which a busy CI machine can exceed. 3 s keeps a
 // slow run from failing while a real failure still fails.

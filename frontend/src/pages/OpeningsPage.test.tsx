@@ -11,7 +11,7 @@ describe('OpeningsPage', () => {
   it('explains openings and lists the family’s with Norwegian names, the moves and how they went', async () => {
     const api = mockApi({ get: [[/^\/api\/openings/, makeOpeningsOverview()]] });
     const { user } = renderPage(<OpeningsPage />, { url: '/apninger' });
-    expect(screen.getByText(/Åpningen er de første trekkene i et parti/)).toBeInTheDocument();
+    expect(screen.getByText(/De første trekkene i et parti har egne navn/)).toBeInTheDocument();
     const sicilian = await screen.findByRole('link', { name: /Siciliansk/ });
     expect(sicilian).toHaveAttribute('href', '/apninger/Sicilian%20Defense');
     expect(within(sicilian).getByText('Sicilian Defense')).toBeInTheDocument();

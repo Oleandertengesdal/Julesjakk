@@ -1,58 +1,43 @@
-import { useState } from 'react';
 import { Link } from 'react-router';
-import { Empty, ErrorNotice, Loading, PageTitle, Tabs } from '../components/ui';
+import { Empty, ErrorNotice, Loading, PageTitle, PlayerBadge } from '../components/ui';
 import { CATEGORY_LABEL } from '../lib/format';
+import { playerColour } from '../lib/players';
+import type { Category, User } from '../lib/types';
 import { useApi } from '../lib/useApi';
-import type { Category, LeaderboardRow, User } from '../lib/types';
 
+const CATEGORIES: Category[] = ['BLITZ', 'RAPID', 'CLASSICAL'];
+
+/** Everyone in the family as a card in their own colour, by name. Who is best is the leaderboard's business. */
 export default function PlayersPage() {
-  const [category, setCategory] = useState<Category>('RAPID');
-  const board = useApi<LeaderboardRow[]>(`/api/leaderboard?category=${category}`);
   const users = useApi<User[]>('/api/users');
-  const unranked = (users.data ?? []).filter((u) => u.enabled && !board.data?.some((row) => row.user.id === u.id));
+  const players = (users.data ?? []).filter((u) => u.enabled).sort((a, b) => a.displayName.localeCompare(b.displayName, 'nb'));
 
   return (
-    <div className="flex flex-col gap-8">
-      <PageTitle aside={<Tabs label="Kategori" value={category} onChange={setCategory}
-        options={(['BLITZ', 'RAPID', 'CLASSICAL'] as Category[]).map((c) => ({ value: c, label: CATEGORY_LABEL[c] }))} />}>
-        Spillere
-      </PageTitle>
-      <ErrorNotice error={board.error ?? users.error} />
-      {board.loading && !board.data && <Loading />}
-      {board.data && board.data.length === 0 && <Empty>Ingen har spilt ratede partier i {CATEGORY_LABEL[category].toLowerCase()} ennå.</Empty>}
-      {board.data && board.data.length > 0 && (
-        <table className="w-full max-w-3xl tabular">
-          <caption className="sr-only">Rangering i {CATEGORY_LABEL[category].toLowerCase()}</caption>
-          <thead>
-            <tr className="border-b-2 border-spruce text-left text-sm">
-              <th className="py-2 pr-3 font-semibold">#</th>
-              <th className="py-2 pr-3 font-semibold">Spiller</th>
-              <th className="py-2 pr-3 text-right font-semibold">Rating</th>
-              <th className="py-2 pr-3 text-right font-semibold">Toppnotering</th>
-              <th className="py-2 text-right font-semibold">Partier</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-mist">
-            {board.data.map((row) => (
-              <tr key={row.user.id}>
-                <td className="py-3 pr-3 text-lg font-extrabold text-walnut">{row.rank}</td>
-                <td className="py-3 pr-3"><Link to={`/players/${row.user.id}`} className="text-lg font-semibold hover:underline">{row.user.displayName}</Link></td>
-                <td className="py-3 pr-3 text-right text-xl font-extrabold">{row.rating}</td>
-                <td className="py-3 pr-3 text-right text-slate">{row.peak}</td>
-                <td className="py-3 text-right text-slate">{row.ratedGames}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      )}
-      {unranked.length > 0 && (
-        <section>
-          <h2 className="mb-2 font-semibold text-slate">Uten ratede partier i {CATEGORY_LABEL[category].toLowerCase()}</h2>
-          <p className="flex flex-wrap gap-x-4 gap-y-1">
-            {unranked.map((u) => <Link key={u.id} to={`/players/${u.id}`} className="hover:underline">{u.displayName}</Link>)}
-          </p>
-        </section>
-      )}
+    <div>
+      <PageTitle>Spillere</PageTitle>
+      <ErrorNotice error={users.error} />
+      {users.loading && !users.data && <Loading />}
+      {users.data && players.length === 0 && <Empty>Ingen spillere ennå.</Empty>}
+      <ul className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        {players.map((u) => (
+          <li key={u.id}>
+            <Link viewTransition to={`/players/${u.id}`} aria-label={u.displayName} className="press group block overflow-hidden rounded-2xl shadow-[0_14px_28px_-16px_rgb(0_0_0/0.8)]">
+              <span className="flex items-center gap-4 p-5" style={{ background: `radial-gradient(120% 180% at 0% 0%, ${playerColour(u.id)}, color-mix(in oklab, ${playerColour(u.id)} 40%, var(--color-table-deep)))` }}>
+                <PlayerBadge player={u} size="lg" className="ring-3 ring-white/25" />
+                <span className="min-w-0 font-display text-2xl font-extrabold leading-tight group-hover:underline">{u.displayName}</span>
+              </span>
+              <span className="grid grid-cols-3 bg-panel py-3 text-center group-hover:bg-raise">
+                {CATEGORIES.map((c) => (
+                  <span key={c}>
+                    <span className="block text-sm text-sage">{CATEGORY_LABEL[c]}</span>
+                    <span className="font-display text-2xl font-extrabold">{u.ratings[c]?.ratedGames ? u.ratings[c].rating : '–'}</span>
+                  </span>
+                ))}
+              </span>
+            </Link>
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

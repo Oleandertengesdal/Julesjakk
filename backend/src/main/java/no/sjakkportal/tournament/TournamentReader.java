@@ -6,6 +6,9 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.stream.Collectors;
 import no.sjakkportal.common.error.ChessException;
 import no.sjakkportal.common.error.ErrorCode;
 import no.sjakkportal.rating.GameResult;
@@ -28,6 +31,7 @@ import no.sjakkportal.tournament.engine.StandingRow;
 import no.sjakkportal.tournament.engine.StandingsCalculator;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
+import org.springframework.transaction.event.TransactionalEventListener;
 
 /** Builds tournament views from the database. Read-only; never changes state. */
 @Component
@@ -42,21 +46,49 @@ public class TournamentReader {
     }
 
     private final JdbcClient jdbc;
+    private final Map<Long, Long> champions = new ConcurrentHashMap<>();
 
     public TournamentReader(JdbcClient jdbc) {
         this.jdbc = jdbc;
     }
 
     public List<Summary> list() {
+        Map<Long, List<UserRef>> players = new HashMap<>();
+        jdbc.sql("""
+                        SELECT p.tournament_id, u.id, u.username, u.display_name FROM tournament_participant p
+                        JOIN app_user u ON u.id = p.user_id ORDER BY p.tournament_id, p.seed""")
+                .query((rs, row) -> players.computeIfAbsent(rs.getLong(1), k -> new ArrayList<>())
+                        .add(new UserRef(rs.getLong(2), rs.getString(3), rs.getString(4)))).list();
         return jdbc.sql("""
                         SELECT t.id, t.name, t.format, t.status, t.category, t.time_control, t.starts_at, t.ends_at, t.created_at,
-                            (SELECT count(*) FROM tournament_participant p WHERE p.tournament_id = t.id) AS participant_count
+                            t.total_rounds, t.current_round
                         FROM tournament t ORDER BY t.created_at DESC, t.id DESC""")
-                .query((rs, row) -> new Summary(rs.getLong("id"), rs.getString("name"), rs.getString("format"), rs.getString("status"),
-                        rs.getString("category"), rs.getString("time_control"), rs.getInt("participant_count"),
-                        TournamentService.instant(rs.getTimestamp("starts_at")).orElse(null),
-                        TournamentService.instant(rs.getTimestamp("ends_at")).orElse(null), rs.getTimestamp("created_at").toInstant()))
+                .query((rs, row) -> {
+                    long id = rs.getLong("id");
+                    List<UserRef> signedUp = players.getOrDefault(id, List.of());
+                    return new Summary(id, rs.getString("name"), rs.getString("format"), rs.getString("status"),
+                            rs.getString("category"), rs.getString("time_control"), signedUp.size(),
+                            TournamentService.instant(rs.getTimestamp("starts_at")).orElse(null),
+                            TournamentService.instant(rs.getTimestamp("ends_at")).orElse(null), rs.getTimestamp("created_at").toInstant(),
+                            (Integer) rs.getObject("total_rounds"), rs.getInt("current_round"), signedUp,
+                            rs.getString("status").equals("FINISHED") ? champion(id, signedUp) : null);
+                })
                 .list();
+    }
+
+    /** Who won. Worked out from the whole tournament once and then remembered, so the list stays quick. */
+    private UserRef champion(long tournamentId, List<UserRef> players) {
+        long id = champions.computeIfAbsent(tournamentId, t -> {
+            UserRef winner = detail(t).champion();
+            return winner == null ? 0L : winner.id();
+        });
+        return players.stream().filter(p -> p.id() == id).findFirst().orElse(null);
+    }
+
+    /** A corrected result can change who won. */
+    @TransactionalEventListener(fallbackExecution = true)
+    public void onTournamentChanged(TournamentChangedEvent event) {
+        champions.remove(event.tournamentId());
     }
 
     public Detail detail(long tournamentId) {
@@ -64,13 +96,13 @@ public class TournamentReader {
                 .optional().orElseThrow(() -> new ChessException(ErrorCode.TOURNAMENT_NOT_FOUND));
         TournamentFormat format = t.formatEnum();
         List<ParticipantRow> participantRows = jdbc.sql(
-                        "SELECT id, user_id, seed, seed_rating FROM tournament_participant WHERE tournament_id = ? ORDER BY seed")
+                        "SELECT id, user_id, seed, seed_rating, withdrawn FROM tournament_participant WHERE tournament_id = ? ORDER BY seed")
                 .param(tournamentId).query(ParticipantRow.class).list();
         Map<Long, UserRef> users = users(tournamentId);
         Map<Long, Long> userOf = new HashMap<>();
         participantRows.forEach(p -> userOf.put(p.id(), p.userId()));
         List<Participant> participants = participantRows.stream()
-                .map(p -> new Participant(p.id(), users.get(p.userId()), p.seed(), p.seedRating())).toList();
+                .map(p -> new Participant(p.id(), users.get(p.userId()), p.seed(), p.seedRating(), p.withdrawn())).toList();
 
         List<PairingRow> pairings = jdbc.sql("""
                         SELECT p.id, p.round_id, p.board_number, p.white_participant_id, p.black_participant_id, p.game_id, p.result,
@@ -98,8 +130,11 @@ public class TournamentReader {
             UserRef white = p.whiteParticipantId() == null ? null : users.get(userOf.get(p.whiteParticipantId()));
             UserRef black = p.blackParticipantId() == null ? null : users.get(userOf.get(p.blackParticipantId()));
             UserRef advancing = p.advancingParticipantId() == null ? null : users.get(userOf.get(p.advancingParticipantId()));
+            GameSummary current = p.gameId() == null ? null : gameById.get(p.gameId());
+            boolean bye = p.blackParticipantId() == null;
+            boolean walkover = !bye && p.result() != null && (current == null || current.status().equals("ABORTED"));
             pairingsByRound.computeIfAbsent(p.roundId(), k -> new ArrayList<>()).add(new PairingView(p.id(), p.boardNumber(), white, black,
-                    p.blackParticipantId() == null, p.result(), advancing, p.gameId() == null ? null : gameById.get(p.gameId()),
+                    bye, p.result(), advancing, walkover, current,
                     gamesByPairing.getOrDefault(p.id(), List.of())));
         }
         List<RoundView> rounds = jdbc.sql("""
@@ -164,7 +199,7 @@ public class TournamentReader {
                                               List<PairingRow> pairings, Map<Long, Long> userOf) {
         List<PlayedGame> played = new ArrayList<>();
         for (PairingRow p : pairings) {
-            if (p.result() == null) {
+            if (p.result() == null || p.result().equals(TournamentService.UNPLAYED)) {
                 continue;
             }
             long white = userOf.get(p.whiteParticipantId());
@@ -178,10 +213,12 @@ public class TournamentReader {
             played.add(new PlayedGame(white, userOf.get(p.blackParticipantId()), GameResult.valueOf(p.result())));
         }
         List<Long> players = participants.stream().map(ParticipantRow::userId).toList();
+        Set<Long> gone = withdrawn(participants);
         List<StandingView> rows = new ArrayList<>();
         for (StandingRow row : StandingsCalculator.standings(players, played)) {
             rows.add(new StandingView(row.rank(), users.get(row.player()), row.score(), row.played(), row.wins(), row.draws(),
-                    row.losses(), row.headToHead(), row.buchholz(), row.sonnebornBerger(), 0, false, false));
+                    row.losses(), row.headToHead(), row.buchholz(), row.sonnebornBerger(), 0, false, false,
+                    gone.contains(row.player())));
         }
         return rows;
     }
@@ -210,6 +247,7 @@ public class TournamentReader {
         List<Long> order = new ArrayList<>(state.keySet());
         order.sort(Comparator.<Long>comparingInt(u -> -state.get(u).points())
                 .thenComparingInt(u -> -record.get(u)[0]).thenComparingLong(u -> u));
+        Set<Long> gone = withdrawn(participants);
         List<StandingView> rows = new ArrayList<>();
         int rank = 0;
         for (int i = 0; i < order.size(); i++) {
@@ -220,7 +258,7 @@ public class TournamentReader {
             int[] r = record.get(user);
             ArenaScoring.ArenaState s = state.get(user);
             rows.add(new StandingView(rank, users.get(user), s.points(), r[0] + r[1] + r[2], r[0], r[1], r[2], 0, 0, 0, s.streak(),
-                    s.onFire(), false));
+                    s.onFire(), false, gone.contains(user)));
         }
         return rows;
     }
@@ -245,9 +283,14 @@ public class TournamentReader {
             ParticipantRow p = order.get(i);
             int w = wins.getOrDefault(p.userId(), 0);
             int l = bracket.losses(p.userId());
-            rows.add(new StandingView(i + 1, users.get(p.userId()), w, w + l, w, 0, l, 0, 0, 0, 0, false, l >= livesLost));
+            rows.add(new StandingView(i + 1, users.get(p.userId()), w, w + l, w, 0, l, 0, 0, 0, 0, false, l >= livesLost,
+                    p.withdrawn()));
         }
         return rows;
+    }
+
+    private static Set<Long> withdrawn(List<ParticipantRow> participants) {
+        return participants.stream().filter(ParticipantRow::withdrawn).map(ParticipantRow::userId).collect(Collectors.toSet());
     }
 
     private Map<Long, UserRef> users(long tournamentId) {

@@ -1,15 +1,22 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
+import { Confetti } from '../components/Confetti';
 import { ProblemScreen } from '../components/ErrorScreens';
 import { PlayerPicker } from '../components/PlayerPicker';
-import { Button, ErrorNotice, Loading, PlayerBadge, PlayerLink, SelectField } from '../components/ui';
+import { Podium } from '../components/Podium';
+import { Poster } from '../components/Poster';
+import { ResultPicker } from '../components/ResultPicker';
+import { ArenaTable, Bracket, Crosstable, PairingCard, PointsTable, Rounds, roundTitle } from '../components/tournament/tables';
+import { Button, ErrorNotice, LinkButton, LiveDot, Loading, PlayerBadge, PlayerStack, SectionTitle } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
-import { CATEGORY_LABEL, decimal, DRAW_RESOLUTION_LABEL, formatDateTime, FORMAT_LABEL, TOURNAMENT_STATUS_LABEL } from '../lib/format';
+import { confirmDialog, toast } from '../lib/dialogs';
+import { CATEGORY_LABEL, DRAW_RESOLUTION_LABEL, formatDateTime, FORMAT_LABEL, scoreText, TOURNAMENT_STATUS_LABEL } from '../lib/format';
 import { useResync, useTopic } from '../lib/live';
-import { pairingLabel } from '../lib/pairing';
 import { useApi } from '../lib/useApi';
-import type { BracketMatch, GameResult, Pairing, Round, Standing, Tournament, User } from '../lib/types';
+import type { GameResult, Pairing, PlayerRef, Tournament, User } from '../lib/types';
+
+type Act = (path: string, body?: object, done?: string) => Promise<void>;
 
 export default function TournamentPage() {
   const { id } = useParams();
@@ -24,62 +31,183 @@ export default function TournamentPage() {
   if (!t || !user) return null;
 
   const isAdmin = user.role === 'ADMIN';
-  const joined = t.participants.some((p) => p.user.id === user.id);
   const knockout = t.format === 'SINGLE_ELIMINATION' || t.format === 'DOUBLE_ELIMINATION';
+  const arena = t.format === 'ARENA';
 
-  async function act(path: string, body: object = {}) {
+  const act: Act = async (path, body = {}, done) => {
     setActionError(null);
     try {
-      setData(await api.post<Tournament>(`/api/tournaments/${t!.id}/${path}`, body));
+      setData(await api.post<Tournament>(`/api/tournaments/${t.id}/${path}`, body));
+      if (done) toast(done);
     } catch (e) {
       setActionError(e as ApiError);
     }
-  }
+  };
 
   return (
     <div className="flex flex-col gap-10">
-      <header>
-        <p className="text-sm font-semibold text-slate">
-          <span className={t.status === 'ACTIVE' ? 'text-berry' : ''}>{TOURNAMENT_STATUS_LABEL[t.status]}</span>
-          {', '}{FORMAT_LABEL[t.format]}, {CATEGORY_LABEL[t.category].toLowerCase()}{t.timeControl ? ` ${t.timeControl}` : ''}{t.rated ? '' : ', uratet'}
-        </p>
-        <h1 className="mt-1 text-4xl font-extrabold text-spruce">{t.name}</h1>
-        {t.champion && (
-          <p className="felt mt-4 inline-flex items-center gap-3 rounded-xl border-b-4 border-brass px-5 py-3 font-display text-2xl font-bold text-snow">
-            <PlayerBadge player={t.champion} size="md" />
-            <span><span aria-hidden="true" className="text-brass">♔ </span>{t.champion.displayName} vant</span>
-          </p>
-        )}
-        <dl className="mt-3 flex flex-wrap gap-x-8 gap-y-1 text-sm">
-          {t.totalRounds && <div><dt className="inline text-slate">Runde </dt><dd className="inline font-semibold tabular">{Math.min(t.currentRound, t.totalRounds)} av {t.totalRounds}</dd></div>}
-          {t.drawResolution && <div><dt className="inline text-slate">Remis i utslag: </dt><dd className="inline font-semibold">{DRAW_RESOLUTION_LABEL[t.drawResolution]}</dd></div>}
-          {t.format === 'ARENA' && t.startsAt && <div><dt className="inline text-slate">Åpen </dt><dd className="inline font-semibold">{formatDateTime(t.startsAt)} til {formatDateTime(t.endsAt)}</dd></div>}
-        </dl>
-        <div className="mt-5 flex flex-wrap gap-2">
-          {t.status === 'DRAFT' && !joined && <Button variant="primary" onClick={() => act('join')}>Meld meg på</Button>}
-          {t.status === 'DRAFT' && joined && <Button variant="quiet" onClick={() => act('leave')}>Meld meg av</Button>}
-          {isAdmin && t.status === 'DRAFT' && <Button variant="secondary" disabled={t.participants.length < 2} onClick={() => act('start')}>Start turneringen</Button>}
-          {isAdmin && t.status === 'ACTIVE' && t.format === 'ARENA' && <Button variant="secondary" onClick={() => act('finish')}>Avslutt arenaen</Button>}
-          {isAdmin && (t.status === 'DRAFT' || t.status === 'ACTIVE') && (
-            <Button variant="danger" onClick={() => window.confirm('Avlyse turneringen? Partier som ikke er spilt blir avbrutt.') && act('cancel')}>Avlys</Button>
-          )}
-        </div>
-        <div className="mt-3"><ErrorNotice error={actionError} /></div>
-      </header>
-
+      <Celebration key={t.id} tournament={t} />
+      <Hero tournament={t} user={user} isAdmin={isAdmin} act={act} />
+      <div className="-mt-4 empty:hidden"><ErrorNotice error={actionError} /></div>
       {t.status === 'DRAFT' ? (
         <SignUp tournament={t} isAdmin={isAdmin} onChange={setData} />
       ) : (
-        <div className="grid grid-cols-[minmax(0,1fr)] gap-10 xl:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
-          <Standings tournament={t} knockout={knockout} />
-          <div className="flex flex-col gap-10">
-            {t.format === 'ARENA' && t.status === 'ACTIVE' && <ArenaGame tournament={t} />}
-            {knockout && t.bracket && <Bracket matches={t.bracket} />}
-            <Rounds rounds={t.rounds} knockout={knockout} arena={t.format === 'ARENA'} />
-          </div>
-        </div>
+        <>
+          {t.status === 'ACTIVE' && <YourGame tournament={t} user={user} />}
+          {t.status === 'FINISHED' && t.champion && <Winners tournament={t} champion={t.champion} />}
+          {arena && t.status === 'ACTIVE' && !withdrew(t, user.id) && <ArenaGame tournament={t} />}
+          {t.status === 'ACTIVE' && !arena && <CurrentRound tournament={t} />}
+          {knockout && t.bracket && <Bracket matches={t.bracket} />}
+          {arena ? <ArenaTable standings={t.standings} me={user.id} /> : !knockout && <PointsTable standings={t.standings} me={user.id} />}
+          {(t.format === 'ROUND_ROBIN' || t.format === 'DOUBLE_ROUND_ROBIN') && t.participants.length > 2 && <Crosstable tournament={t} />}
+          <Rounds rounds={t.rounds} arena={arena} />
+          {isAdmin && t.status === 'ACTIVE' && <TakeOut tournament={t} onChange={setData} />}
+        </>
       )}
     </div>
+  );
+}
+
+const withdrew = (t: Tournament, userId: number) => t.participants.some((p) => p.user.id === userId && p.withdrawn);
+
+/** Confetti when the tournament ends while you watch, or the first time this device opens it afterwards. */
+function Celebration({ tournament: t }: { tournament: Tournament }) {
+  const [show, setShow] = useState(false);
+  useEffect(() => {
+    if (t.status !== 'FINISHED' || !t.champion) return;
+    const key = `sjakkportal.feiret.${t.id}`;
+    try {
+      if (localStorage.getItem(key)) return;
+      localStorage.setItem(key, '1');
+    } catch {
+      return; // Cannot remember it: better no confetti than confetti on every visit.
+    }
+    setShow(true);
+  }, [t.id, t.status, t.champion]);
+  return show ? <Confetti /> : null;
+}
+
+function Hero({ tournament: t, user, isAdmin, act }: { tournament: Tournament; user: User; isAdmin: boolean; act: Act }) {
+  const joined = t.participants.some((p) => p.user.id === user.id);
+  const playing = t.status === 'ACTIVE' && joined && !withdrew(t, user.id);
+  return (
+    <Poster id={t.id} format={t.format} big className="p-6 sm:p-10">
+      <header className="sm:max-w-[68%]">
+        <p className="flex flex-wrap items-center gap-x-4 gap-y-1.5 font-bold">
+          {t.status === 'ACTIVE' ? <LiveDot label={TOURNAMENT_STATUS_LABEL.ACTIVE} /> : <span className="rounded-full bg-ivory px-3 py-0.5 text-sm text-ink">{TOURNAMENT_STATUS_LABEL[t.status]}</span>}
+          <span>{FORMAT_LABEL[t.format]}</span>
+          <span>{CATEGORY_LABEL[t.category]}{t.timeControl ? ` ${t.timeControl}` : ''}</span>
+          {!t.rated && <span>Uratet</span>}
+        </p>
+        <h1 className="mt-4 text-5xl sm:text-7xl">{t.name}</h1>
+        {t.description && <p className="mt-3 max-w-xl text-lg opacity-90">{t.description}</p>}
+        {t.participants.length > 0 && <div className="mt-5"><PlayerStack players={t.participants.map((p) => p.user)} max={12} /></div>}
+        {t.totalRounds !== null && t.status !== 'DRAFT' && <RoundTrack current={t.status === 'FINISHED' ? t.totalRounds + 1 : t.currentRound} total={t.totalRounds} />}
+        {t.drawResolution && t.status !== 'FINISHED' && <p className="mt-4 opacity-90">Ved remis: {DRAW_RESOLUTION_LABEL[t.drawResolution]?.toLowerCase()}</p>}
+        {t.format === 'ARENA' && t.startsAt && <p className="mt-4 opacity-90">Åpen {formatDateTime(t.startsAt)} til {formatDateTime(t.endsAt)}</p>}
+      </header>
+      <div className="mt-6 flex flex-wrap gap-3 empty:hidden">
+        {t.status === 'DRAFT' && !joined && <Button variant="primary" size="lg" onClick={() => act('join', {}, 'Du er med!')}>Meld meg på</Button>}
+        {isAdmin && t.status === 'DRAFT' && <Button variant={joined ? 'primary' : 'secondary'} size="lg" disabled={t.participants.length < 2} onClick={() => act('start')}>Start turneringen</Button>}
+        {t.status === 'DRAFT' && joined && <OnPoster onClick={() => act('leave')}>Meld meg av</OnPoster>}
+        {isAdmin && t.status === 'ACTIVE' && t.format === 'ARENA' && <Button variant="primary" onClick={() => act('finish')}>Avslutt arenaen</Button>}
+        {playing && (
+          <OnPoster onClick={async () => {
+            if (await confirmDialog({ title: 'Dra hjem tidlig?', body: leaveText(t), action: 'Forlat turneringen', cancel: 'Bli med videre', danger: true })) {
+              await act('leave', {}, 'Du har forlatt turneringen');
+            }
+          }}>Dra hjem tidlig</OnPoster>
+        )}
+        {isAdmin && (t.status === 'DRAFT' || t.status === 'ACTIVE') && (
+          <OnPoster onClick={async () => {
+            if (await confirmDialog({ title: 'Avlyse turneringen?', body: 'Partier som ikke er spilt, blir avbrutt.', action: 'Avlys turneringen', cancel: 'Behold den', danger: true })) await act('cancel');
+          }}>Avlys</OnPoster>
+        )}
+      </div>
+      {withdrew(t, user.id) && <p className="mt-5 font-bold">Du forlot turneringen underveis. Partiene du rakk å spille, teller.</p>}
+    </Poster>
+  );
+}
+
+/** A button that sits on the coloured cloth without shouting over the name. */
+function OnPoster({ onClick, children }: { onClick: () => void; children: string }) {
+  return <button type="button" onClick={onClick} className="press min-h-12 rounded-xl bg-black/25 px-5 font-bold text-ivory hover:bg-black/40">{children}</button>;
+}
+
+/** What happens to the rest of your games, said before you decide. */
+function leaveText(t: Tournament): string {
+  const rest = t.format === 'SINGLE_ELIMINATION' || t.format === 'DOUBLE_ELIMINATION' ? 'Motstanderen din går videre uten kamp.'
+    : t.format === 'ARENA' ? 'Du kan ikke registrere flere partier i arenaen.'
+      : t.format === 'SWISS' ? 'Er du satt opp i denne runden, vinner motstanderen på walkover. I de neste rundene settes du ikke opp.'
+        : 'Motstanderne vinner de partiene du ikke har spilt, på walkover.';
+  return `${rest} Ratingen din endres ikke, og det du allerede har spilt, teller. Du kan ikke bli med igjen etterpå.`;
+}
+
+/** One bar per round: played, on now, still to come. */
+function RoundTrack({ current, total }: { current: number; total: number }) {
+  const over = current > total;
+  return (
+    <div className="mt-6 max-w-md">
+      <p className="font-bold">{over ? (total === 1 ? 'Én runde spilt' : `Alle ${total} rundene er spilt`) : `Runde ${current} av ${total}`}</p>
+      <div className="mt-2 flex gap-1.5" aria-hidden="true">
+        {Array.from({ length: total }, (_, i) => (
+          <span key={i} className={`h-2.5 flex-1 rounded-full ${i + 1 < current ? 'bg-ivory' : i + 1 === current ? 'live-dot bg-brass' : 'bg-black/30'}`} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const involves = (p: Pairing, userId: number) => p.white?.id === userId || p.black?.id === userId;
+
+/** The game you should be sitting down to, before anything else. */
+function YourGame({ tournament: t, user }: { tournament: Tournament; user: User }) {
+  const mine = t.rounds.flatMap((r) => r.pairings).filter((p) => involves(p, user.id) && p.currentGame && !p.walkover)
+    .find((p) => ['SCHEDULED', 'LIVE', 'PENDING'].includes(p.currentGame!.status));
+  const game = mine?.currentGame;
+  if (!game) return null;
+  const white = game.white.id === user.id;
+  const opponent = white ? game.black : game.white;
+  const text = game.status === 'LIVE' ? 'Partiet ditt pågår' : game.status === 'PENDING' ? 'Resultatet venter på bekreftelse' : 'Det er din tur til å spille';
+  return (
+    <section aria-label="Partiet ditt" className="panel -mt-4 flex flex-wrap items-center gap-x-6 gap-y-4 p-5 shadow-[inset_0_0_0_2.5px_var(--color-brass),0_18px_30px_-18px_rgb(0_0_0/0.8)] sm:p-6">
+      <PlayerBadge player={opponent} size="lg" />
+      <div className="min-w-0 flex-1 basis-52">
+        <p className="font-bold text-brass">{text}</p>
+        <p className="font-display text-2xl font-extrabold sm:text-3xl">Mot {opponent.displayName}</p>
+        <p className="text-sage">Du har {white ? 'hvite' : 'svarte'} brikker</p>
+      </div>
+      <LinkButton to={`/matches/${game.id}`} variant="primary" size="lg">{game.status === 'SCHEDULED' ? 'Start eller registrer' : 'Åpne partiet'}</LinkButton>
+    </section>
+  );
+}
+
+function CurrentRound({ tournament: t }: { tournament: Tournament }) {
+  const active = t.rounds.filter((r) => r.status === 'ACTIVE' && r.pairings.length > 0);
+  if (active.length === 0) return null;
+  return (
+    <>
+      {active.map((round) => (
+        <section key={round.id} aria-label={`${roundTitle(round)}, pågår`}>
+          <SectionTitle>{roundTitle(round)}</SectionTitle>
+          <ul className="grid gap-4 md:grid-cols-2">
+            {[...round.pairings].sort((a, b) => a.board - b.board).map((p) => <li key={p.id}><PairingCard pairing={p} /></li>)}
+          </ul>
+        </section>
+      ))}
+    </>
+  );
+}
+
+function Winners({ tournament: t, champion }: { tournament: Tournament; champion: PlayerRef }) {
+  const knockout = t.format === 'SINGLE_ELIMINATION' || t.format === 'DOUBLE_ELIMINATION';
+  // The champion first, also when the points are shared.
+  const best = [...t.standings].sort((a, b) => Number(b.user.id === champion.id) - Number(a.user.id === champion.id) || a.rank - b.rank).slice(0, 3);
+  return (
+    <section aria-labelledby="vinner">
+      <h2 id="vinner" className="mb-8 text-center text-4xl sm:text-5xl">{champion.displayName} vant {t.name}!</h2>
+      {best.length > 0 && <Podium places={best.map((row) => ({ user: row.user, value: knockout ? (row.wins === 1 ? '1 seier' : `${row.wins} seire`) : `${scoreText(row.score)} poeng` }))} label="Pallen" />}
+    </section>
   );
 }
 
@@ -89,29 +217,43 @@ function SignUp({ tournament, isAdmin, onChange }: { tournament: Tournament; isA
   const [error, setError] = useState<ApiError | null>(null);
   const available = (users.data ?? []).filter((u) => !tournament.participants.some((p) => p.user.id === u.id));
 
+  async function change(work: () => Promise<Tournament>) {
+    setError(null);
+    try {
+      onChange(await work());
+    } catch (e) {
+      setError(e as ApiError);
+    }
+  }
+
   return (
     <section aria-labelledby="pameldte">
-      <h2 id="pameldte" className="text-xl font-extrabold text-spruce">Påmeldte ({tournament.participants.length})</h2>
-      <p className="text-slate">Seedingen settes etter rating i {CATEGORY_LABEL[tournament.category].toLowerCase()} når turneringen starter.</p>
-      <ul className="mt-3 divide-y divide-mist border-y border-mist">
+      <SectionTitle id="pameldte">Påmeldte ({tournament.participants.length})</SectionTitle>
+      <p className="-mt-2 mb-4 text-sage">Seedingen settes etter rating i {CATEGORY_LABEL[tournament.category].toLowerCase()} når turneringen starter.</p>
+      <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         {tournament.participants.map((p) => (
-          <li key={p.id} className="flex items-center justify-between py-2">
-            <PlayerLink player={p.user} />
+          <li key={p.id} className="panel flex items-center gap-3 p-3.5">
+            <PlayerBadge player={p.user} />
+            <span className="min-w-0 flex-1">
+              <Link viewTransition to={`/players/${p.user.id}`} className="block truncate text-lg font-bold leading-tight hover:underline">{p.user.displayName}</Link>
+              <span className="text-sm text-sage tabular">{p.seedRating}</span>
+            </span>
             {isAdmin && (
-              <button type="button" className="min-h-10 px-2 text-sm text-berry underline" onClick={async () => {
-                try { onChange(await api.delete<Tournament>(`/api/tournaments/${tournament.id}/participants/${p.user.id}`)); } catch (e) { setError(e as ApiError); }
-              }}>Fjern</button>
+              <button type="button" aria-label={`Fjern ${p.user.displayName}`} className="press min-h-10 rounded-lg px-3 text-sm font-bold text-coral hover:bg-raise"
+                onClick={() => void change(() => api.delete<Tournament>(`/api/tournaments/${tournament.id}/participants/${p.user.id}`))}>Fjern</button>
             )}
           </li>
         ))}
+        {tournament.participants.length < 2 && <li className="well grid min-h-18 place-items-center text-sage">Ledig stol</li>}
       </ul>
       {isAdmin && (
-        <div className="mt-4 flex max-w-md items-end gap-2">
+        <div className="mt-5 flex max-w-md items-end gap-3">
           <div className="min-w-0 flex-1"><PlayerPicker label="Legg til spiller" users={available} value={pick} onChange={setPick} /></div>
-          <Button className="shrink-0 whitespace-nowrap" disabled={pick === ''} onClick={async () => {
-            setError(null);
-            try { onChange(await api.post<Tournament>(`/api/tournaments/${tournament.id}/participants`, { userId: pick })); setPick(''); } catch (e) { setError(e as ApiError); }
-          }}>Legg til</Button>
+          <Button className="shrink-0 whitespace-nowrap" disabled={pick === ''} onClick={() => void change(async () => {
+            const next = await api.post<Tournament>(`/api/tournaments/${tournament.id}/participants`, { userId: pick });
+            setPick('');
+            return next;
+          })}>Legg til</Button>
         </div>
       )}
       <div className="mt-3"><ErrorNotice error={error} /></div>
@@ -119,161 +261,78 @@ function SignUp({ tournament, isAdmin, onChange }: { tournament: Tournament; isA
   );
 }
 
-function score(value: number): string {
-  if (Number.isInteger(value)) return String(value);
-  return value < 1 ? '½' : `${Math.floor(value)}½`;
-}
-
-function Standings({ tournament, knockout }: { tournament: Tournament; knockout: boolean }) {
-  const arena = tournament.format === 'ARENA';
-  return (
-    <section aria-labelledby="tabell">
-      <h2 id="tabell" className="mb-3 text-xl font-extrabold text-spruce">Tabell</h2>
-      <div className="overflow-x-auto">
-        <table className="w-full">
-          <thead>
-            <tr className="whitespace-nowrap border-b-2 border-spruce text-left">
-              <th className="py-2 pr-2 font-semibold">#</th>
-              <th className="py-2 pr-2 font-semibold">Spiller</th>
-              <th className="py-2 pr-2 text-right font-semibold">{knockout ? 'Seire' : 'Poeng'}</th>
-              <th className="py-2 pr-2 text-right font-semibold" title="Seier, remis, tap">S-R-T</th>
-              {!knockout && !arena && <>
-                <th className="py-2 pr-2 text-right font-semibold" title="Poeng mot spillere med samme poengsum">Innb.</th>
-                <th className="py-2 pr-2 text-right font-semibold" title="Buchholz: summen av motstandernes poeng">Buchh.</th>
-                <th className="py-2 text-right font-semibold" title="Sonneborn-Berger: poeng vektet etter motstandernes styrke">S-B</th>
-              </>}
-              {arena && <th className="py-2 text-right font-semibold">Rekke</th>}
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-mist">
-            {tournament.standings.map((row: Standing) => (
-              <tr key={row.user.id} className={row.eliminated ? 'text-slate' : ''}>
-                <td className="tabular py-2 pr-2 font-extrabold text-walnut">{row.rank}</td>
-                <td className="py-2 pr-2"><PlayerLink player={row.user} badge />{row.eliminated && <span className="ml-2 text-xs">ute</span>}</td>
-                <td className="tabular py-2 pr-2 text-right text-base font-extrabold">{score(row.score)}</td>
-                <td className="tabular py-2 pr-2 text-right">{row.wins}-{row.draws}-{row.losses}</td>
-                {!knockout && !arena && <>
-                  <td className="tabular py-2 pr-2 text-right">{score(row.headToHead)}</td>
-                  <td className="tabular py-2 pr-2 text-right">{score(row.buchholz)}</td>
-                  <td className="py-2 text-right">{decimal(row.sonnebornBerger)}</td>
-                </>}
-                {arena && <td className="py-2 text-right">{row.onFire ? <span className="font-extrabold text-berry" title="Dobbelt poeng">{row.streak} på rad</span> : row.streak || ''}</td>}
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-      {!knockout && !arena && <p className="mt-2 text-xs text-slate">Ved likt: innbyrdes oppgjør, så Buchholz, så Sonneborn-Berger.</p>}
-    </section>
-  );
-}
-
-function PairingRow({ pairing }: { pairing: Pairing }) {
-  const game = pairing.currentGame;
-  if (pairing.bye) {
-    return <li className="py-2 text-slate"><PlayerLink player={pairing.white} /> står over denne runden</li>;
-  }
-  const label = pairingLabel(pairing);
-  return (
-    <li>
-      <Link to={game ? `/matches/${game.id}` : '#'} className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-3 py-2 hover:bg-white">
-        <span className={`truncate text-right ${pairing.advancing?.id === pairing.white?.id ? 'font-extrabold' : ''}`}>{pairing.white?.displayName}</span>
-        <span className={`min-w-20 text-center text-sm font-semibold ${game?.status === 'LIVE' ? 'text-berry' : game?.status === 'SCHEDULED' ? 'text-slate' : ''}`}>{label}</span>
-        <span className={`truncate ${pairing.advancing?.id === pairing.black?.id ? 'font-extrabold' : ''}`}>{pairing.black?.displayName}</span>
-      </Link>
-    </li>
-  );
-}
-
-const BRACKET_LABEL: Record<string, string> = { MAIN: 'Runde', WINNERS: 'Vinnersiden, runde', LOSERS: 'Tapersiden, runde', GRAND_FINAL: 'Finale' };
-
-function Rounds({ rounds, knockout, arena }: { rounds: Round[]; knockout: boolean; arena: boolean }) {
-  const ordered = [...rounds].reverse();
-  return (
-    <section aria-labelledby="runder">
-      <h2 id="runder" className="mb-3 text-xl font-extrabold text-spruce">{arena ? 'Partier' : knockout ? 'Kamper' : 'Runder'}</h2>
-      <ol className="flex flex-col gap-6">
-        {ordered.map((round) => (
-          <li key={round.id}>
-            <h3 className="mb-1 font-semibold text-walnut">
-              {arena ? '' : round.bracket === 'GRAND_FINAL' ? (round.number > 1 ? 'Finale, omkamp' : 'Finale') : `${BRACKET_LABEL[round.bracket]} ${round.number}`}
-              {round.status === 'ACTIVE' && !arena && <span className="ml-2 text-sm text-berry">pågår</span>}
-            </h3>
-            <ul className="divide-y divide-mist border-y border-mist">
-              {[...round.pairings].sort((a, b) => a.board - b.board).map((p) => <PairingRow key={p.id} pairing={p} />)}
-            </ul>
-          </li>
-        ))}
-      </ol>
-    </section>
-  );
-}
-
-function Bracket({ matches }: { matches: BracketMatch[] }) {
-  const sides = ['WINNERS', 'LOSERS', 'GRAND_FINAL'].map((side) => ({ side, matches: matches.filter((m) => m.side === side) })).filter((s) => s.matches.length > 0);
-  return (
-    <section aria-labelledby="sluttspill">
-      <h2 id="sluttspill" className="mb-3 text-xl font-extrabold text-spruce">Sluttspill</h2>
-      {sides.map(({ side, matches: list }) => {
-        const rounds = [...new Set(list.map((m) => m.round))].sort((a, b) => a - b);
-        return (
-          <div key={side} className="mb-6">
-            {sides.length > 1 && <h3 className="mb-2 font-semibold text-walnut">{side === 'WINNERS' ? 'Vinnersiden' : side === 'LOSERS' ? 'Tapersiden' : 'Finale'}</h3>}
-            <div className="flex gap-4 overflow-x-auto pb-2">
-              {rounds.map((r) => (
-                <ol key={r} className="flex min-w-44 flex-col justify-around gap-3">
-                  {list.filter((m) => m.round === r).map((m) => (
-                    <li key={m.id} className="rounded-md border border-mist bg-white text-sm">
-                      {[m.playerA, m.playerB].map((p, i) => (
-                        <p key={i} className={`flex justify-between px-3 py-1.5 ${i === 0 ? 'border-b border-mist' : ''} ${m.winner && p && m.winner.id === p.id ? 'font-extrabold' : m.winner ? 'text-slate' : ''}`}>
-                          <span className="truncate">{p?.displayName ?? (m.winner ? 'Fri' : '…')}</span>
-                          {m.winner && p && m.winner.id === p.id && <span aria-label="videre">✓</span>}
-                        </p>
-                      ))}
-                    </li>
-                  ))}
-                </ol>
-              ))}
-            </div>
-          </div>
-        );
-      })}
-    </section>
-  );
-}
-
 function ArenaGame({ tournament }: { tournament: Tournament }) {
   const { user } = useAuth();
-  const players = tournament.participants.map((p) => ({ ...p.user, role: 'PLAYER' as const, managed: false, enabled: true, mustChangePassword: false, chessComUsername: null, lichessUsername: null, ratings: {} as User['ratings'] }));
+  const players = tournament.participants.filter((p) => !p.withdrawn)
+    .map((p) => ({ ...p.user, role: 'PLAYER' as const, managed: false, enabled: true, mustChangePassword: false, chessComUsername: null, lichessUsername: null, ratings: {} as User['ratings'] }));
   const [white, setWhite] = useState<number | ''>(user?.id ?? '');
   const [black, setBlack] = useState<number | ''>('');
   const [result, setResult] = useState<GameResult | ''>('');
   const [error, setError] = useState<ApiError | null>(null);
-  const [done, setDone] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+  const name = (id: number | '') => players.find((p) => p.id === id)?.displayName;
+
+  async function register() {
+    if (sending.current) return; // a double tap is one game
+    sending.current = true;
+    setBusy(true);
+    setError(null);
+    try {
+      await api.post(`/api/tournaments/${tournament.id}/arena-games`, { whiteId: white, blackId: black, result });
+      toast(user?.role === 'ADMIN' ? 'Partiet er registrert' : 'Registrert. Teller når motstanderen har bekreftet');
+      setResult('');
+    } catch (e) {
+      setError(e as ApiError);
+    } finally {
+      sending.current = false;
+      setBusy(false);
+    }
+  }
 
   return (
-    <section aria-labelledby="arena-parti" className="rounded-lg border border-mist bg-white p-5">
-      <h2 id="arena-parti" className="text-xl font-extrabold text-spruce">Registrer arenaparti</h2>
-      <div className="mt-3 grid gap-3 sm:grid-cols-3">
+    <section aria-labelledby="arena-parti" className="panel flex max-w-2xl flex-col gap-4 p-6">
+      <h2 id="arena-parti" className="text-2xl">Registrer arenaparti</h2>
+      <div className="grid gap-4 sm:grid-cols-2">
         <PlayerPicker label="Hvit" users={players} value={white} onChange={setWhite} exclude={black} />
         <PlayerPicker label="Svart" users={players} value={black} onChange={setBlack} exclude={white} />
-        <SelectField label="Resultat" value={result} onChange={(e) => setResult(e.target.value as GameResult)}>
-          <option value="">Velg</option><option value="WHITE_WIN">1–0</option><option value="DRAW">½–½</option><option value="BLACK_WIN">0–1</option>
-        </SelectField>
       </div>
-      <Button className="mt-3" variant="primary" disabled={white === '' || black === '' || !result} onClick={async () => {
-        setError(null);
-        setDone(null);
-        try {
-          await api.post(`/api/tournaments/${tournament.id}/arena-games`, { whiteId: white, blackId: black, result });
-          setDone(user?.role === 'ADMIN' ? 'Partiet er registrert.' : 'Partiet er registrert. Det teller når motstanderen har bekreftet.');
-          setResult('');
-        } catch (e) {
-          setError(e as ApiError);
-        }
-      }}>Registrer</Button>
-      {done && <p role="status" className="mt-2 text-sm text-moss">{done}</p>}
-      <div className="mt-2"><ErrorNotice error={error} /></div>
+      <ResultPicker name="arena" value={result} onChange={setResult} whiteName={name(white)} blackName={name(black)} />
+      <div><Button variant="primary" disabled={busy || white === '' || black === '' || !result} onClick={() => void register()}>Registrer</Button></div>
+      <ErrorNotice error={error} />
     </section>
+  );
+}
+
+/** For an admin: someone has gone home without telling the tournament. */
+function TakeOut({ tournament: t, onChange }: { tournament: Tournament; onChange: (t: Tournament) => void }) {
+  const [error, setError] = useState<ApiError | null>(null);
+  const here = t.participants.filter((p) => !p.withdrawn);
+
+  async function takeOut(player: PlayerRef) {
+    const yes = await confirmDialog({ title: `Har ${player.displayName} dratt hjem?`, action: `Ta ut ${player.displayName}`, danger: true,
+      body: 'Partiene som gjenstår, blir walkover til motstanderne, og ingen rating endres. Dette kan ikke angres.' });
+    if (!yes) return;
+    setError(null);
+    try {
+      onChange(await api.delete<Tournament>(`/api/tournaments/${t.id}/participants/${player.id}`));
+      toast(`${player.displayName} er tatt ut`);
+    } catch (e) {
+      setError(e as ApiError);
+    }
+  }
+
+  return (
+    <details className="group">
+      <summary className="press inline-flex min-h-12 list-none items-center rounded-xl px-4 font-bold text-sage hover:bg-panel hover:text-ivory">Har noen dratt hjem?</summary>
+      <div className="mt-3 flex flex-wrap gap-2.5">
+        {here.map((p) => (
+          <button key={p.id} type="button" onClick={() => void takeOut(p.user)} aria-label={`Ta ut ${p.user.displayName}`} className="press inline-flex min-h-12 items-center gap-2.5 rounded-full bg-raise py-1.5 pl-2 pr-5 font-bold hover:bg-raise-2">
+            <PlayerBadge player={p.user} size="sm" />{p.user.displayName}
+          </button>
+        ))}
+      </div>
+      <div className="mt-3"><ErrorNotice error={error} /></div>
+    </details>
   );
 }

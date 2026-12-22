@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../lib/api';
-import { kariUser, leaderboard, makeListItem, makeMatchup, makeStats, makeUser, ola, olaUser, per } from '../test/fixtures';
+import { kari, kariUser, makeListItem, makeMatchup, makeStats, makeUser, ola, olaUser, per } from '../test/fixtures';
 import { mockApi, renderPage } from '../test/harness';
 import PlayerPage from './PlayerPage';
 import PlayersPage from './PlayersPage';
@@ -9,23 +9,26 @@ import PlayersPage from './PlayersPage';
 afterEach(() => vi.restoreAllMocks());
 
 describe('PlayersPage', () => {
-  it('ranks players per category and lists those without rated games', async () => {
-    const api = mockApi({ get: [[/^\/api\/leaderboard/, leaderboard], ['/api/users', [kariUser, olaUser, makeUser(per),
-      makeUser({ id: 9, username: 'borte', displayName: 'Borte' }, { enabled: false })]]] });
-    const { user } = renderPage(<PlayersPage />, { url: '/players' });
-    const table = await screen.findByRole('table', { name: 'Rangering i hurtig' });
-    expect(within(table).getByRole('link', { name: 'Kari' })).toHaveAttribute('href', '/players/2');
-    expect(within(table).getByText('1340')).toBeInTheDocument();
-    expect(await screen.findByRole('link', { name: 'Per' })).toBeInTheDocument();
-    expect(screen.queryByText('Borte')).toBeNull();
-    await user.click(screen.getByRole('tab', { name: 'Langsjakk' }));
-    expect(api.get).toHaveBeenCalledWith('/api/leaderboard?category=CLASSICAL');
+  it('shows everyone by name with their ratings, and leaves out closed accounts', async () => {
+    mockApi({ get: [['/api/users', [olaUser, makeUser(kari, { ratings: { BLITZ: { rating: 1210, ratedGames: 3 }, RAPID: { rating: 1340, ratedGames: 9 },
+      CLASSICAL: { rating: 1200, ratedGames: 0 } } }), makeUser({ id: 9, username: 'borte', displayName: 'Borte' }, { enabled: false })]]] });
+    renderPage(<PlayersPage />, { url: '/players' });
+    const card = await screen.findByRole('link', { name: 'Kari' });
+    expect(card).toHaveAttribute('href', '/players/2');
+    expect(card).toHaveTextContent('1340');
+    expect(card).not.toHaveTextContent('1200'); // no rated games: no rating to show
+    expect(screen.getAllByRole('link').map((l) => l.getAttribute('aria-label'))).toEqual(['Kari', 'Ola']);
   });
 
-  it('says when nobody has played yet', async () => {
-    mockApi({ get: [[/^\/api\/leaderboard/, []], ['/api/users', []]] });
+  it('says when there is nobody, and why the list could not be loaded', async () => {
+    mockApi({ get: [['/api/users', []]] });
+    const { unmount } = renderPage(<PlayersPage />, { url: '/players' });
+    expect(await screen.findByText('Ingen spillere ennå.')).toBeInTheDocument();
+    unmount();
+    vi.restoreAllMocks();
+    mockApi({ get: [['/api/users', new ApiError(500, 'CHESS-GEN-999', 'Noe gikk galt.', null)]] });
     renderPage(<PlayersPage />, { url: '/players' });
-    expect(await screen.findByText(/Ingen har spilt ratede partier i hurtig/)).toBeInTheDocument();
+    expect(await screen.findByText('Noe gikk galt.')).toBeInTheDocument();
   });
 });
 
@@ -92,4 +95,36 @@ describe('PlayerPage', () => {
     renderPage(<PlayerPage />, { url: '/players/3', route: '/players/:id' });
     expect(await screen.findByText('Finner det ikke')).toBeInTheDocument();
   });
+
+  it('shows medals won and still to win, tournament placings and how the moves were graded', async () => {
+    mockApi({ get: get() });
+    renderPage(<PlayerPage />, { url: '/players/3', route: '/players/:id' });
+    const honours = await screen.findByRole('region', { name: 'Merker' });
+    expect(within(honours).getByText('1 av 3')).toBeInTheDocument();
+    expect(within(within(honours).getByRole('list', { name: 'Vunnet' })).getByText('Første seier')).toBeInTheDocument();
+    expect(within(honours).getByRole('meter', { name: 'Femti partier: 12 av 50' })).toBeInTheDocument();
+    const cups = screen.getByRole('region', { name: 'Turneringer' });
+    expect(within(cups).getByRole('link', { name: /Julecupen/ })).toHaveAttribute('href', '/tournaments/5');
+    expect(cups).toHaveTextContent('2.');
+    const moves = screen.getByRole('region', { name: 'Trekkene' });
+    expect(within(moves).getAllByRole('listitem').map((li) => li.textContent)).toEqual(['!!Briljant2', '!Sterkt5', 'Beste trekk61', '??Bukk4']);
+  });
+
+  it('opens on the time control played most, and changes with the rating tapped', async () => {
+    const ratings = { BLITZ: { rating: 1210, peak: 1230, ratedGames: 30 }, RAPID: { rating: 1320, peak: 1340, ratedGames: 12 }, CLASSICAL: { rating: 1200, peak: 1200, ratedGames: 0 } };
+    const api = mockApi({ get: get([['/api/users/3/stats', makeStats({ user: ola, ratings })]]) });
+    const { user } = renderPage(<PlayerPage />, { url: '/players/3', route: '/players/:id' });
+    expect(await screen.findByRole('tab', { name: 'Lyn' })).toHaveAttribute('aria-selected', 'true');
+    await user.click(screen.getByRole('tab', { name: 'Hurtig' }));
+    expect(api.get).toHaveBeenCalledWith('/api/users/3/rating-history?category=RAPID');
+  });
+});
+
+it('works with a server from before medals to win and placings existed', async () => {
+  const { badgeGoals, placings, moveGrades, checkmates, ...old } = makeStats({ user: ola });
+  expect([badgeGoals, placings, moveGrades, checkmates]).toHaveLength(4);
+  mockApi({ get: [['/api/users/3/stats', old], [/rating-history/, []], [/\/games\?limit=15/, []], [/^\/api\/matchups/, makeMatchup()]] });
+  renderPage(<PlayerPage />, { url: '/players/3', route: '/players/:id' });
+  expect(await screen.findByText('Første seier')).toBeInTheDocument();
+  expect(screen.queryByRole('region', { name: 'Turneringer' })).toBeNull();
 });

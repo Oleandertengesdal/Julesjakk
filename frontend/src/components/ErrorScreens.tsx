@@ -1,6 +1,7 @@
 import { Component, useState, type ErrorInfo, type ReactNode } from 'react';
-import { Link } from 'react-router';
 import { ApiError, CLIENT_ERRORS } from '../lib/api';
+import { Piece } from './Pieces';
+import { Button, LinkButton } from './ui';
 
 interface ScreenProps {
   title: string;
@@ -36,25 +37,23 @@ function ErrorLayout({ title, message, code, status, traceId, extra }: ScreenPro
 
   return (
     <main className="mx-auto flex min-h-[70dvh] max-w-xl flex-col justify-center px-6 py-16">
-      <p className="text-7xl text-walnut select-none" aria-hidden="true">♚</p>
-      <h1 className="mt-6 text-3xl font-extrabold text-spruce">{title}</h1>
-      <p className="mt-3 text-lg text-slate">{message}</p>
-      <dl className="mt-8 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 border-l-4 border-birch pl-4 text-sm">
-        <dt className="text-slate">Feilkode</dt>
+      <Piece code="wK" className="-ml-4 h-36 w-36 rotate-90" />
+      <h1 className="mt-6 text-4xl sm:text-5xl">{title}</h1>
+      <p className="mt-3 text-lg text-sage">{message}</p>
+      <dl className="mt-8 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1 well px-5 py-4 text-sm">
+        <dt className="text-sage">Feilkode</dt>
         <dd className="font-semibold tabular">{code}</dd>
         {traceId && (
           <>
-            <dt className="text-slate">Sporings-ID</dt>
+            <dt className="text-sage">Sporings-ID</dt>
             <dd className="tabular break-all">{traceId}</dd>
           </>
         )}
       </dl>
       <div className="mt-8 flex flex-wrap items-center gap-3">
-        <Link to="/" className="rounded-md bg-spruce px-4 py-2 font-semibold text-snow hover:bg-spruce-2">Til forsiden</Link>
-        <button type="button" onClick={copy} className="rounded-md border border-spruce px-4 py-2 font-semibold text-spruce hover:bg-mist">
-          Kopier feilsøkingsinfo
-        </button>
-        {copied && <span role="status" className="text-sm text-moss">Kopiert. Send den til en administrator.</span>}
+        <LinkButton to="/" variant="primary">Til forsiden</LinkButton>
+        <Button variant="quiet" onClick={() => void copy()}>Kopier feilsøkingsinfo</Button>
+        {copied && <span role="status" className="text-sm text-mint">Kopiert. Send den til en administrator.</span>}
       </div>
     </main>
   );
