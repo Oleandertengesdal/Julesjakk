@@ -64,6 +64,7 @@ export interface RequestOptions {
 export class ApiClient {
   private accessToken: string | null = null;
   private refreshing: Promise<boolean> | null = null;
+  private inconclusive = false;
   private sessionListener: (session: SessionResponse<unknown> | null) => void = () => {};
   private readonly wakingListeners = new Set<(waking: boolean) => void>();
   private waking: Promise<boolean> | null = null;
@@ -138,7 +139,16 @@ export class ApiClient {
     return this.refreshing;
   }
 
+  /**
+   * Whether the last refresh failed without the server deciding anything about the session (no network,
+   * a failing server or proxy, too many requests), so that trying again may restore it.
+   */
+  refreshMayStillWork(): boolean {
+    return this.inconclusive;
+  }
+
   private async doRefresh(woke = false): Promise<boolean> {
+    this.inconclusive = true;
     try {
       let response: Response;
       try {
@@ -157,6 +167,7 @@ export class ApiClient {
       if (!response.ok) {
         // Only the server saying the session is over ends it; a failing server or proxy does not.
         const error = await toApiError(response);
+        this.inconclusive = error.status >= 500 || error.status === 429;
         if (error.status === 401 || SESSION_OVER.has(error.code)) {
           this.accessToken = null;
           this.sessionListener(null);
@@ -164,6 +175,7 @@ export class ApiClient {
         return false;
       }
       const session = (await response.json()) as SessionResponse<unknown>;
+      this.inconclusive = false;
       this.accessToken = session.accessToken;
       this.sessionListener(session);
       return true;

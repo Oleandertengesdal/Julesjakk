@@ -11,8 +11,14 @@ import org.springframework.transaction.annotation.Transactional;
 
 /**
  * Refresh tokens with rotation and reuse detection. Every refresh replaces the token; all tokens
- * descending from one login share a family. If a token that was already rotated shows up again,
- * someone holds a copy, so the whole family is revoked and the user has to log in again.
+ * descending from one login share a family. If a token that was already rotated shows up again after
+ * its successor has been used, someone holds a copy, so the whole family is revoked and the user has
+ * to log in again.
+ *
+ * <p>While the successor is unused, the likely reason is that its answer never reached the browser: a
+ * phone locked, a page reloaded or the proxy gave up mid-refresh. Then the unused successor is revoked
+ * and replaced. At most one token per family is live, so if it was a thief after all, the owner's next
+ * refresh presents a revoked token and ends the session for both.
  */
 @Component
 public class RefreshTokens {
@@ -25,7 +31,7 @@ public class RefreshTokens {
         }
     }
 
-    private record Row(long id, long userId, UUID familyId, Timestamp expiresAt, Timestamp revokedAt) {
+    private record Row(long id, long userId, UUID familyId, Timestamp expiresAt, Timestamp revokedAt, Long successorId) {
     }
 
     private final JdbcClient jdbc;
@@ -56,14 +62,14 @@ public class RefreshTokens {
         }
         // The row lock serialises concurrent refreshes of the same token: exactly one sees it un-revoked.
         Optional<Row> found = jdbc.sql("""
-                        SELECT id, user_id, family_id, expires_at, revoked_at
+                        SELECT id, user_id, family_id, expires_at, revoked_at, successor_id
                         FROM refresh_token WHERE token_hash = ? FOR UPDATE""")
                 .param(Tokens.sha256(rawToken)).query(Row.class).optional();
         if (found.isEmpty()) {
             return Rotation.rejected();
         }
         Row row = found.get();
-        if (row.revokedAt() != null) {
+        if (row.revokedAt() != null && !revokeUnused(row.successorId())) {
             jdbc.sql("UPDATE refresh_token SET revoked_at = now() WHERE family_id = ? AND revoked_at IS NULL")
                     .param(row.familyId()).update();
             return Rotation.rejected();
@@ -71,8 +77,22 @@ public class RefreshTokens {
         if (!row.expiresAt().toInstant().isAfter(Instant.now())) {
             return Rotation.rejected();
         }
-        jdbc.sql("UPDATE refresh_token SET revoked_at = now() WHERE id = ?").param(row.id()).update();
-        return new Rotation(Optional.of(row.userId()), insert(row.userId(), row.familyId()));
+        String successor = insert(row.userId(), row.familyId());
+        jdbc.sql("""
+                        UPDATE refresh_token SET revoked_at = coalesce(revoked_at, now()),
+                               successor_id = (SELECT id FROM refresh_token WHERE token_hash = ?)
+                        WHERE id = ?""")
+                .params(Tokens.sha256(successor), row.id()).update();
+        return new Rotation(Optional.of(row.userId()), successor);
+    }
+
+    /**
+     * Revokes a successor nobody has used. False when there is none, or it is already revoked: used,
+     * logged out, or ended by a password change. One statement, so a simultaneous use of it cannot slip by.
+     */
+    private boolean revokeUnused(Long successorId) {
+        return successorId != null
+                && jdbc.sql("UPDATE refresh_token SET revoked_at = now() WHERE id = ? AND revoked_at IS NULL").param(successorId).update() == 1;
     }
 
     @Transactional

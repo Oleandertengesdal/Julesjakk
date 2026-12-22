@@ -500,7 +500,7 @@ That is how it is restored from the database. It is never stored as a graph.
 | Concurrent rating updates | Rating rows locked in user-id order |
 | Last games of a round confirmed together | Tournament row lock; the next round is created once |
 | Invite code used by many at once | A single `UPDATE … SET uses = uses + 1 WHERE uses < max_uses RETURNING` claims a use atomically |
-| Same refresh token presented twice | Rotation with reuse detection: the whole token family is revoked |
+| Same refresh token presented twice | If the successor is unused (its answer was lost), it is replaced; otherwise reuse detection revokes the whole token family |
 | Broadcast fails | Logged; the next change sends a full view again |
 | Server asleep (free hosting) | The browser waits for `/api/ping`, repeats reads, and asks the user to press write buttons again (`CHESS-CLIENT-004`) |
 

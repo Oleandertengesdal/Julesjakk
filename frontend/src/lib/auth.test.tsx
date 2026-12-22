@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react';
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError, type SessionResponse } from './api';
 import { AuthProvider, useAuth, type AuthState } from './auth';
@@ -36,6 +36,57 @@ describe('AuthProvider', () => {
     vi.spyOn(api, 'refresh').mockResolvedValue(false);
     mount();
     expect(await screen.findByText('ute')).toBeInTheDocument();
+  });
+
+  it('keeps trying to restore the session while the server has trouble, instead of showing the login page', async () => {
+    vi.useFakeTimers();
+    try {
+      let answer = () => new Response('{"code":"CHESS-GEN-001"}', { status: 500, headers: { 'Content-Type': 'application/problem+json' } });
+      vi.stubGlobal('fetch', vi.fn(async () => answer()));
+      mount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000); });
+      expect(screen.getByText('laster')).toBeInTheDocument();
+      answer = () => new Response(JSON.stringify(session()), { status: 200, headers: { 'Content-Type': 'application/json' } });
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+      expect(screen.getByText('Kari')).toBeInTheDocument();
+    } finally {
+      vi.useRealTimers();
+      vi.unstubAllGlobals();
+      api.setAccessToken(null);
+    }
+  });
+
+  it('shows the login page at once when the server says there is no session, or refuses the page', async () => {
+    try {
+      for (const [status, code] of [[401, 'CHESS-AUTH-005'], [403, 'CHESS-AUTH-003']] as const) {
+        const fetchMock = vi.fn(async () => new Response(JSON.stringify({ code }), { status, headers: { 'Content-Type': 'application/problem+json' } }));
+        vi.stubGlobal('fetch', fetchMock);
+        mount();
+        expect(await screen.findByText('ute')).toBeInTheDocument();
+        expect(fetchMock).toHaveBeenCalledTimes(1);
+        cleanup();
+      }
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('stops restoring once somebody has logged in by hand', async () => {
+    vi.useFakeTimers();
+    try {
+      const refresh = vi.spyOn(api, 'refresh').mockResolvedValue(false);
+      vi.spyOn(api, 'refreshMayStillWork').mockReturnValue(true);
+      vi.spyOn(api, 'post').mockResolvedValue(session());
+      const state = mount();
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
+      await act(async () => { await state.current!.login('kari', 'hemmelig-passord'); });
+      expect(screen.getByText('Kari')).toBeInTheDocument();
+      await act(async () => { await vi.advanceTimersByTimeAsync(20_000); });
+      expect(refresh).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+      api.setAccessToken(null);
+    }
   });
 
   it('logs in, keeps the access token and shows the user', async () => {

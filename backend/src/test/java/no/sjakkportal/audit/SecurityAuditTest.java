@@ -173,7 +173,7 @@ class SecurityAuditTest extends ApiIntegrationTest {
         @Test
         void aReusedRefreshTokenRevokesTheWholeFamily() throws Exception {
             Cookie original = refreshCookie(loginResult("kari", PASSWORD));
-            Cookie rotated = refreshCookie(refresh(original));
+            Cookie rotated = refreshCookie(refresh(refreshCookie(refresh(original))));
             assertThat(code(refresh(original))).isEqualTo(ErrorCode.AUTH_REFRESH_TOKEN_INVALID.code());
             // the thief's copy was used: the legitimate successor dies too
             assertThat(code(refresh(rotated))).isEqualTo(ErrorCode.AUTH_REFRESH_TOKEN_INVALID.code());
@@ -183,8 +183,9 @@ class SecurityAuditTest extends ApiIntegrationTest {
         void reuseInOneLoginDoesNotLogOutOtherDevices() throws Exception {
             Cookie phone = refreshCookie(loginResult("kari", PASSWORD));
             Cookie laptop = refreshCookie(loginResult("kari", PASSWORD));
-            refresh(phone);
-            refresh(phone);
+            Cookie phoneNext = refreshCookie(refresh(phone));
+            refresh(phoneNext);
+            assertThat(code(refresh(phone))).isEqualTo(ErrorCode.AUTH_REFRESH_TOKEN_INVALID.code());
             assertThat(refresh(laptop).getResponse().getStatus()).isEqualTo(200);
         }
 

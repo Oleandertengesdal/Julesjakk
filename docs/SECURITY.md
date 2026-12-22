@@ -16,7 +16,7 @@ security goals are proportionate to that, but done properly:
 | Guessing passwords | BCrypt (cost 12); per-username and per-address login limits; identical timing for unknown users |
 | Guessing invite codes | Generated codes carry 80 bits of randomness; 10 attempts a minute per address |
 | Stolen access token | 15-minute lifetime, memory only (never in `localStorage`); revoked by password change or reset (`token_version`) |
-| Stolen refresh token | HttpOnly, Secure, SameSite cookie scoped to `/api/auth`; rotated on every use; reuse revokes the whole family; hashed at rest |
+| Stolen refresh token | HttpOnly, Secure, SameSite cookie scoped to `/api/auth`; rotated on every use; reuse after the successor was used revokes the whole family; hashed at rest |
 | A player inflating their rating | Results registered by a player stay PENDING until the opponent or an admin confirms; the reporter cannot confirm (`CHESS-GAME-008`) |
 | Editing someone else's game | Only the two players or an admin may change a game (`CHESS-GAME-007`) |
 | Cross-site request forgery | No cookie authenticates API calls (bearer tokens only); the refresh cookie is SameSite and path-scoped; foreign `Origin` headers are refused |
@@ -48,7 +48,7 @@ sequenceDiagram
   B->>A: POST /api/auth/refresh (cookie)
   A->>DB: lock row, revoke old token, issue new token in family F
   A-->>B: new access token + rotated cookie
-  Note over A,DB: an already-rotated token used again → whole family F revoked (CHESS-AUTH-005)
+  Note over A,DB: a rotated token used again after its successor was used → whole family F revoked (CHESS-AUTH-005)
 ```
 
 **Access tokens** are HS256 JWTs signed with `SJAKKPORTAL_JWT_SECRET`. A token contains the user id
@@ -61,8 +61,13 @@ the session is restored through the refresh cookie.
 *family* that starts at login.
 - **Rotation.** Every refresh revokes the presented token and issues a successor in the same family;
   the row lock makes concurrent refreshes safe.
-- **Reuse detection.** If a revoked token is presented again, someone holds a copy, so every
-  token in the family is revoked and that login ends.
+- **Reuse detection.** If a rotated token is presented again after its successor has been used, someone
+  holds a copy, so every token in the family is revoked and that login ends.
+- **Lost answers.** If the successor has never been used, its answer probably never arrived (a phone
+  locked or a page reloaded mid-refresh). The unused successor is revoked and replaced, and the session
+  continues. Only one token per family is ever live, so a thief who does this is found out when the
+  owner's browser next refreshes: at most 15 minutes later while the app is in use, otherwise the next
+  time it is opened.
 - **Logout** revokes the current token. A password change, or a reset by an admin, revokes all of the
   user's tokens.
 

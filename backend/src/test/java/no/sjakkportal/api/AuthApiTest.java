@@ -216,27 +216,63 @@ class AuthApiTest extends ApiIntegrationTest {
         void reusingARotatedTokenRevokesTheWholeSession() throws Exception {
             createPlayer("kari");
             Cookie stolen = refreshCookie(loginResult("kari", PASSWORD));
-            Cookie current = refreshCookie(refresh(stolen));
+            Cookie second = refreshCookie(refresh(stolen));
+            Cookie current = refreshCookie(refresh(second));
 
-            // The old token shows up again: someone has a copy. Kill the family, including the newest token.
+            // The old token shows up although its successor has been used: someone has a copy.
+            // Kill the family, including the newest token.
             assertThat(refresh(stolen).getResponse().getStatus()).isEqualTo(401);
             MvcResult afterTheft = refresh(current);
             assertThat(afterTheft.getResponse().getStatus()).isEqualTo(401);
             assertThat(body(afterTheft).get("code").asText()).isEqualTo(ErrorCode.AUTH_REFRESH_TOKEN_INVALID.code());
         }
 
+        /** A phone locked mid-request, or a page reloaded: the server rotated, the browser never got the new cookie. */
         @Test
-        void concurrentRefreshesWithTheSameTokenYieldAtMostOneNewSession() throws Exception {
+        void aRefreshWhoseAnswerWasLostCanBeRepeated() throws Exception {
+            createPlayer("kari");
+            Cookie kept = refreshCookie(loginResult("kari", PASSWORD));
+            refresh(kept); // answer lost
+            refresh(kept); // and lost again
+
+            MvcResult retry = refresh(kept);
+            assertThat(retry.getResponse().getStatus()).isEqualTo(200);
+            assertThat(refresh(refreshCookie(retry)).getResponse().getStatus()).isEqualTo(200);
+        }
+
+        @Test
+        void aThiefWhoRepeatsTheLatestRefreshIsFoundOutWhenTheOwnerRefreshes() throws Exception {
+            createPlayer("kari");
+            Cookie stolen = refreshCookie(loginResult("kari", PASSWORD));
+            Cookie owner = refreshCookie(refresh(stolen));
+            Cookie thief = refreshCookie(refresh(stolen));
+
+            assertThat(refresh(owner).getResponse().getStatus()).isEqualTo(401);
+            assertThat(refresh(thief).getResponse().getStatus()).isEqualTo(401);
+        }
+
+        @Test
+        void anOldTokenCannotReviveALoggedOutSession() throws Exception {
+            createPlayer("kari");
+            Cookie first = refreshCookie(loginResult("kari", PASSWORD));
+            Cookie second = refreshCookie(refresh(first));
+            mvc.perform(post("/api/auth/logout").with(fromIp(clientIp)).cookie(second)
+                    .header(HttpHeaders.ORIGIN, "http://localhost:5173")).andExpect(status().isNoContent());
+
+            assertThat(refresh(first).getResponse().getStatus()).isEqualTo(401);
+        }
+
+        @Test
+        void concurrentRefreshesWithTheSameTokenLeaveExactlyOneLiveToken() throws Exception {
             createPlayer("kari");
             Cookie cookie = refreshCookie(loginResult("kari", PASSWORD));
             var statuses = runConcurrently(java.util.Collections.nCopies(8,
                     (java.util.concurrent.Callable<Integer>) () -> refresh(cookie).getResponse().getStatus()));
 
-            assertThat(statuses.stream().filter(s -> s == 200).count()).isLessThanOrEqualTo(1);
-            assertThat(statuses).allMatch(s -> s == 200 || s == 401);
+            assertThat(statuses).allMatch(s -> s == 200);
             Integer live = jdbc.queryForObject(
                     "SELECT count(*) FROM refresh_token WHERE revoked_at IS NULL AND expires_at > now()", Integer.class);
-            assertThat(live).isLessThanOrEqualTo(1);
+            assertThat(live).isEqualTo(1);
         }
 
         @Test
