@@ -143,6 +143,8 @@ public enum ErrorCode {
             "Forespørselen kunne ikke leses."),
     CONFLICT("CHESS-GEN-005", HttpStatus.CONFLICT, "Conflicting concurrent update",
             "Noen andre endret dette samtidig. Last inn på nytt og prøv igjen."),
+    REQUEST_TOO_LARGE("CHESS-GEN-006", HttpStatus.PAYLOAD_TOO_LARGE, "Request body too large",
+            "Det du sendte, er for stort."),
     INTERNAL_ERROR("CHESS-GEN-999", HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected server error",
             "Noe gikk galt hos oss. Prøv igjen, og gi feilkoden til en administrator hvis det fortsetter.");
 

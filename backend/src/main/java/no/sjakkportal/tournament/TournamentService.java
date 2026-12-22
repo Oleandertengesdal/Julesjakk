@@ -230,8 +230,9 @@ public class TournamentService {
         jdbc.sql("""
                 UPDATE game SET status = 'ABORTED', version = version + 1
                 WHERE status IN ('SCHEDULED', 'LIVE') AND tournament_pairing_id IN (
-                    SELECT p.id FROM tournament_pairing p JOIN tournament_round r ON r.id = p.round_id WHERE r.tournament_id = ?)""")
-                .param(tournamentId).update();
+                    SELECT p.id FROM tournament_pairing p JOIN tournament_round r ON r.id = p.round_id WHERE r.tournament_id = ?)
+                RETURNING id""")
+                .param(tournamentId).query(Long.class).list().forEach(gameService::aborted);
         jdbc.sql("UPDATE tournament SET status = 'CANCELLED', version = version + 1 WHERE id = ?").param(tournamentId).update();
         auditLog.record(admin.id(), "TOURNAMENT_CANCELLED", "tournament:" + tournamentId, null);
         changed(tournamentId);

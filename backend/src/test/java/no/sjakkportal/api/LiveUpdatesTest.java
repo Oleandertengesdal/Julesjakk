@@ -189,9 +189,14 @@ class LiveUpdatesTest extends ApiIntegrationTest {
         move(featured, "e4", 0);
         assertThat(await(tvUpdates, m -> m.at("/game/plyCount").asInt() == 1).at("/game/id").asLong()).isEqualTo(featured);
 
-        // The featured game ends: the TV moves on to the game still being played.
+        // The featured game ends: its result stays for a moment, then the TV moves on to the game still being played.
         move(other, "d4", 0);
         mvc.perform(as(jsonPost("/api/games/" + featured + "/finish", Map.of("result", "DRAW", "termination", "AGREEMENT")), adminToken));
+        JsonNode result = await(tvUpdates, m -> m.at("/game/result").asText().equals("DRAW"));
+        assertThat(result.get("reason").asText()).isEqualTo("JUST_FINISHED");
+        assertThat(result.get("holdMs").asLong()).isPositive();
+        jdbc.update("UPDATE game SET finished_at = finished_at - interval '10 seconds' WHERE id = ?", featured);
+        move(other, "d5", 1);
         JsonNode switched = await(tvUpdates, m -> m.at("/game/id").asLong() == other);
         assertThat(switched.get("reason").asText()).isEqualTo("LIVE");
     }

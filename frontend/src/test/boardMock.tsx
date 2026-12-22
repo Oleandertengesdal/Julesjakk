@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useLayoutEffect } from 'react';
 
 /**
  * Stands in for react-chessboard in tests: jsdom has no layout, which the real board needs to size
@@ -11,7 +11,8 @@ const handlers = new Map<string, (args: DropArgs) => boolean>();
 
 export function Chessboard({ options }: { options: Options }) {
   const id = options.id ?? 'board';
-  useEffect(() => {
+  // Layout effect: the handler is there as soon as the board is, not a moment after a test has found it.
+  useLayoutEffect(() => {
     if (options.onPieceDrop) handlers.set(id, options.onPieceDrop);
     return () => { handlers.delete(id); };
   }, [id, options.onPieceDrop]);

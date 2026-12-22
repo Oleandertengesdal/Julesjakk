@@ -98,9 +98,9 @@ From now on Render redeploys on every push to the default branch that touches `b
 
 ## 3. Frontend (Vercel)
 
-1. If the Render URL is not exactly `https://sjakkportal-api.onrender.com`, edit
-   [`frontend/vercel.json`](../frontend/vercel.json): set the `/api/:path*` rewrite's `destination`
-   to your URL. Commit and push.
+1. If the Render URL is not exactly `https://sjakkportal-api.onrender.com`, edit both places it stands in
+   [`frontend/vercel.json`](../frontend/vercel.json): the `/api/:path*` rewrite's
+   `destination`, and `connect-src` in the Content-Security-Policy. Commit and push.
 2. **Add New → Project**, import the repository, and set **Root Directory** to `frontend`. Vercel
    detects Vite, and `vercel.json` supplies the commands (`npm ci`, `npm run build`, output `dist`).
 3. **Environment Variables** (Production):
@@ -213,7 +213,7 @@ Leave this alone unless the shared login limit becomes a nuisance. [SECURITY.md]
 1. Add the domain in Vercel (Project → Domains) and follow its DNS instructions.
 2. Add it to `SJAKKPORTAL_ALLOWED_ORIGINS` in Render (comma-separated, e.g.
    `https://sjakk.example.no,https://sjakkportal.vercel.app`).
-3. Nothing else changes: `/api` is still proxied, and the WebSocket still goes to `onrender.com`, which the CSP allows.
+3. Nothing else changes: `/api` is still proxied, and the WebSocket still goes to your `onrender.com` address, which the CSP in `frontend/vercel.json` names.
 
 To give the backend a custom domain as well (e.g. `api.sjakk.example.no`):
 1. Add it in Render.

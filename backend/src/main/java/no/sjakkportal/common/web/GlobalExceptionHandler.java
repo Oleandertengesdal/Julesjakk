@@ -76,6 +76,11 @@ public class GlobalExceptionHandler {
     @ExceptionHandler({HttpMessageNotReadableException.class, HttpMediaTypeException.class,
             MethodArgumentTypeMismatchException.class, ServletRequestBindingException.class})
     ResponseEntity<ProblemDetail> malformed(Exception e, HttpServletRequest request) {
+        for (Throwable cause = e.getCause(); cause != null; cause = cause.getCause()) {
+            if (cause instanceof RequestSizeFilter.BodyTooLargeException) {
+                return respond(ErrorCode.REQUEST_TOO_LARGE, null, request);
+            }
+        }
         return respond(ErrorCode.MALFORMED_REQUEST, null, request);
     }
 

@@ -4,7 +4,7 @@ import { ApiError } from '../lib/api';
 import type { Tournament } from '../lib/types';
 import { adminUser, kari, kariUser, makeStanding, makeTournament, makeTournamentSummary, ola, olaUser, per } from '../test/fixtures';
 import { mockApi, renderPage } from '../test/harness';
-import { emit } from '../test/liveMock';
+import { emit, resync } from '../test/liveMock';
 import TournamentPage from './TournamentPage';
 import TournamentsPage from './TournamentsPage';
 
@@ -82,6 +82,19 @@ describe('TournamentPage', () => {
     await openTournament(makeTournament());
     act(() => emit('/topic/tournaments/5', { type: 'tournament', tournament: makeTournament({ status: 'FINISHED', champion: kari }) }));
     expect(screen.getByText('Kari vant', { exact: false })).toBeInTheDocument();
+  });
+
+  it('catches up after the connection was lost, and keeps showing the tournament if that fails', async () => {
+    let answer: unknown = makeTournament();
+    mockApi({ get: [['/api/tournaments/5', () => answer]] });
+    renderPage(<TournamentPage />, { url: '/tournaments/5', route: '/tournaments/:id' });
+    await screen.findByRole('heading', { level: 1, name: 'Julecupen' });
+    answer = makeTournament({ status: 'FINISHED', champion: kari });
+    act(() => resync());
+    expect(await screen.findByText('Kari vant', { exact: false })).toBeInTheDocument();
+    answer = new ApiError(0, 'CHESS-CLIENT-001', 'Ingen kontakt.', null);
+    await act(async () => resync());
+    expect(screen.getByRole('heading', { level: 1, name: 'Julecupen' })).toBeInTheDocument();
   });
 
   it('lets players sign up and withdraw while it is open', async () => {

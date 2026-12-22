@@ -39,11 +39,11 @@ export default function PlayerPage() {
             <p className="text-lg text-birch">@{s.user.username}</p>
           </div>
         </div>
-        <dl className="mt-8 grid grid-cols-3 gap-3 sm:max-w-2xl sm:gap-6">
+        <dl className="mt-8 grid grid-cols-3 gap-2 sm:max-w-2xl sm:gap-6">
           {CATEGORIES.map((c) => (
-            <div key={c} className={`rounded-lg px-3 py-3 sm:px-4 ${c === category ? 'bg-snow text-ink' : 'bg-felt-deep/60'}`}>
-              <dt className={c === category ? 'font-bold text-walnut' : 'font-bold text-birch'}>{CATEGORY_LABEL[c]}</dt>
-              <dd className="font-display text-4xl font-bold sm:text-5xl">{s.ratings[c].rating}</dd>
+            <div key={c} className={`min-w-0 rounded-lg px-2 py-3 sm:px-4 ${c === category ? 'bg-snow text-ink' : 'bg-felt-deep/60'}`}>
+              <dt className={`text-sm font-bold sm:text-base ${c === category ? 'text-walnut' : 'text-birch'}`}>{CATEGORY_LABEL[c]}</dt>
+              <dd className="font-display text-2xl font-bold sm:text-5xl">{s.ratings[c].rating}</dd>
               <dd className={`text-sm ${c === category ? 'text-slate' : 'text-birch'}`}>Topp {s.ratings[c].peak}, {s.ratings[c].ratedGames} partier</dd>
             </div>
           ))}

@@ -6,6 +6,7 @@ import { clockOfTimeControl } from '../lib/format';
 import {
   checkFlag, formatClock, needsSide, pause, press, restore, resume, resync, snapshot, start, timeLeft, type ClockState, type Side,
 } from '../lib/clock';
+import { rememberClockPhone } from '../lib/clockPhone';
 import type { Game, PlayerRef } from '../lib/types';
 import { useApi } from '../lib/useApi';
 import { useWakeLock } from '../lib/useWakeLock';
@@ -103,9 +104,10 @@ function Clock({ game, control }: { game: Game; control: [number, number, number
     const updated = next(current, Date.now());
     if (updated === current) return;
     commit(updated);
+    rememberClockPhone(game.id);
     sync.send();
     if (updated.flagged && !current.flagged) navigator.vibrate?.([200, 100, 200]);
-  }, [commit, sync]);
+  }, [commit, sync, game.id]);
 
   // A saved copy newer than the server's (presses made while offline, then a reload) goes out now.
   const { send } = sync;

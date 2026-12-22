@@ -9,8 +9,10 @@ plugins {
 //  - PostgreSQL driver 42.7.12+: channelBinding=require could be silently downgraded (CVE-2026-54291);
 //    the Neon URLs use channel_binding=require. 42.7.14+ also stops leaking send-buffer bytes (CVE-2026-107315).
 //  - Tomcat 10.1.56+ and 10.1.61+: several fixes, including HTTP/2 request mix-ups (CVE-2026-101356).
+//    10.1.63 (9 Dec 2026): 18 more, among them request smuggling through a bare LF (CVE-2026-136767) and
+//    WebSocket compression getting out of step (CVE-2026-136824).
 ext['postgresql.version'] = '42.7.15'
-ext['tomcat.version'] = '10.1.62'
+ext['tomcat.version'] = '10.1.63'
 
 group = 'no.sjakkportal'
 version = '0.1.0'

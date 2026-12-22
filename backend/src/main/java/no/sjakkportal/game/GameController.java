@@ -144,6 +144,14 @@ public class GameController {
         return ResponseEntity.created(URI.create("/api/games/" + game.id())).body(game);
     }
 
+    /** The same two again with the colours swapped. 201 for a new game, 200 with the ongoing one if they already play. */
+    @PostMapping("/api/games/{id}/rematch")
+    ResponseEntity<GameView> rematch(@PathVariable long id, @AuthenticationPrincipal CurrentUser user) {
+        GameService.Rematch rematch = gameService.rematch(user, id);
+        return rematch.created() ? ResponseEntity.created(URI.create("/api/games/" + rematch.game().id())).body(rematch.game())
+                : ResponseEntity.ok(rematch.game());
+    }
+
     @PostMapping("/api/games/{id}/moves")
     GameService.MoveResponse move(@PathVariable long id, @Valid @RequestBody MoveRequest body,
                                   @AuthenticationPrincipal CurrentUser user) {

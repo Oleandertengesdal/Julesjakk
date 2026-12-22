@@ -58,7 +58,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 | POST | `/api/auth/login` | Public | `username`, `password` | Returns `{accessToken, expiresIn, user}` and sets the refresh cookie. Rate-limited per username and address |
 | POST | `/api/auth/refresh` | Cookie | | Rotates the refresh cookie, returns a new session |
 | POST | `/api/auth/logout` | Cookie | | Revokes this refresh token and clears the cookie. 204 |
-| POST | `/api/auth/change-password` | Player | `currentPassword`, `newPassword` | Signs the user out everywhere (all refresh tokens revoked, access tokens invalidated, cookie cleared); log in again with the new password. 204 |
+| POST | `/api/auth/change-password` | Player | `currentPassword`, `newPassword` | Signs the user out everywhere (all refresh tokens revoked, access tokens invalidated, cookie cleared); log in again with the new password. 5 attempts a minute. 204 |
 | POST | `/api/auth/reset-password` | Public | `token`, `newPassword` | Uses a reset link made by an admin (24 h, single use). Rate-limited per address |
 
 ### Users and statistics
@@ -92,6 +92,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 | POST | `/api/games/{id}/reject` | Participant | `reason` (optional) | PENDING → REJECTED. The reporter can use it to withdraw. A tournament game goes back to SCHEDULED instead, with its moves and clock removed |
 | POST | `/api/games/live` | Player (one of the players) or Admin | `whiteId`, `blackId`, `rated`, `category`, `timeControl` | Starts move-by-move entry (LIVE) |
 | POST | `/api/games/{id}/moves` | Participant | `move` (SAN `Nf3` or UCI `g1f3`), `expectedPly` | Validated server-side; mate or stalemate ends the game |
+| POST | `/api/games/{id}/rematch` | Participant | – | "Omkamp": starts a live game between the same two with the colours swapped and the same time control and rating choice. 201 with the new game, or 200 with the ongoing one when they already play each other again (both may press). The game must be FINISHED or PENDING and not a tournament game, otherwise `CHESS-GAME-003` |
 | POST | `/api/games/{id}/moves/undo` | Participant | `expectedPly` (the current ply count) | Takes back the last move of a LIVE game that was entered by mistake. Returns the game. `CHESS-GAME-003` when there is no move to take back, `CHESS-GAME-005` when the board has moved on |
 | POST | `/api/games/{id}/finish` | Participant | `result`, `termination` | LIVE → PENDING (player) or FINISHED (admin). A `TIMEOUT` win for a side that has only its king left is recorded as a draw (FIDE 6.9) |
 | PUT | `/api/games/{id}/clock` | Participant | `whiteMs`, `blackMs` (0–86 400 000), `running` (`WHITE`, `BLACK` or null), `sequence`, optional `paused` (whose clock was running when it was paused; only with `running` null) | The phone running the chess clock reports its state on every press. LIVE games with a time control only (`CHESS-GAME-003`, `CHESS-GAME-009`). A sequence not newer than the stored one is refused (`CHESS-GAME-005`). Returns the clock; viewers get it in the game view |
@@ -140,7 +141,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 
 | Method | Path | Role | Notes |
 |--------|------|------|-------|
-| GET | `/api/tv` | Player | What TV mode should show now |
+| GET | `/api/tv` | Player | What TV mode should show now. `reason` is `FEATURED`, `JUST_FINISHED`, `LIVE` or `RECENT`; with `JUST_FINISHED`, `holdMs` says how long the result stays, and the screen asks again after that |
 | GET | `/api/ping` | Public | 204, no database access. Used while waking a sleeping server |
 | GET | `/actuator/health` | Public | `{"status":"UP",…}` including the database check (also names the health groups, no details) |
 | GET | `/actuator/health/liveness` | Public | `{"status":"UP"}` without touching the database. Render's health check, called every 5 seconds |
@@ -148,7 +149,7 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 ## WebSocket
 
 Connect a STOMP client to `wss://<backend>/ws` (plain WebSocket, no SockJS). Send the access token in the
-CONNECT frame header: `Authorization: Bearer <token>`. The handshake is accepted only from allowed origins.
+CONNECT frame header: `Authorization: Bearer <token>`. The handshake is accepted only from allowed origins. The server closes a user's sockets when their password changes or their account is disabled.
 
 | Topic | Payload | Sent when |
 |-------|---------|-----------|
@@ -156,7 +157,8 @@ CONNECT frame header: `Authorization: Bearer <token>`. The handshake is accepted
 | `/topic/tv` | The TV view (same as `GET /api/tv`) | The game TV should show changes, or that game changes |
 | `/topic/tournaments/{id}` | The tournament view | Results, new rounds, bracket progress, and any change to one of its games (started, reported, rejected, restarted) |
 
-Messages are sent only after the database transaction commits, in order per game. Heartbeats are 10 s in each direction.
+Messages are sent only after the database transaction commits, in order per game. Heartbeats are 10 s in each direction. While the
+socket cannot connect, an open page asks the REST API for its state every 15 s instead.
 
 ## Error format
 
@@ -295,6 +297,7 @@ All server-side codes, generated from
 | `CHESS-GEN-003` | 405 | Method not allowed | Denne handlingen støttes ikke her. | Wrong HTTP method for this URL. |
 | `CHESS-GEN-004` | 400 | Malformed request | Forespørselen kunne ikke leses. | The body is not valid JSON, a value has the wrong type, or the request is otherwise unreadable. |
 | `CHESS-GEN-005` | 409 | Conflicting concurrent update | Noen andre endret dette samtidig. Last inn på nytt og prøv igjen. | A concurrent update was detected. Reload and repeat. |
+| `CHESS-GEN-006` | 413 | Request body too large | Det du sendte, er for stort. | The body is over 1 MB. |
 | `CHESS-GEN-999` | 500 | Unexpected server error | Noe gikk galt hos oss. Prøv igjen, og gi feilkoden til en administrator hvis det fortsetter. | A bug. Find the `traceId` in the backend log (Render → Logs) to see the stack trace. |
 
 ## Client-side codes

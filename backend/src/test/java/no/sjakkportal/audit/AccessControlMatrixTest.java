@@ -74,6 +74,7 @@ class AccessControlMatrixTest extends ApiIntegrationTest {
             new Endpoint("POST", "/api/games/{id}/confirm", Access.PLAYER, null),
             new Endpoint("POST", "/api/games/{id}/reject", Access.PLAYER, Map.of()),
             new Endpoint("POST", "/api/games/live", Access.PLAYER, Map.of("whiteId", 2, "blackId", 3)),
+            new Endpoint("POST", "/api/games/{id}/rematch", Access.PLAYER, null),
             new Endpoint("POST", "/api/games/{id}/moves", Access.PLAYER, Map.of("move", "e4", "expectedPly", 0)),
             new Endpoint("POST", "/api/games/{id}/finish", Access.PLAYER, Map.of("result", "DRAW")),
             new Endpoint("POST", "/api/games/{id}/moves/undo", Access.PLAYER, Map.of("expectedPly", 1)),

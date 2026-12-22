@@ -6,7 +6,7 @@ import { Button, ErrorNotice, Loading, PlayerBadge, PlayerLink, SelectField } fr
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { CATEGORY_LABEL, decimal, DRAW_RESOLUTION_LABEL, formatDateTime, FORMAT_LABEL, TOURNAMENT_STATUS_LABEL } from '../lib/format';
-import { useTopic } from '../lib/live';
+import { useResync, useTopic } from '../lib/live';
 import { pairingLabel } from '../lib/pairing';
 import { useApi } from '../lib/useApi';
 import type { BracketMatch, GameResult, Pairing, Round, Standing, Tournament, User } from '../lib/types';
@@ -14,11 +14,12 @@ import type { BracketMatch, GameResult, Pairing, Round, Standing, Tournament, Us
 export default function TournamentPage() {
   const { id } = useParams();
   const { user } = useAuth();
-  const { data: t, setData, error, loading } = useApi<Tournament>(`/api/tournaments/${id}`);
+  const { data: t, setData, error, loading, reload } = useApi<Tournament>(`/api/tournaments/${id}`);
   const [actionError, setActionError] = useState<ApiError | null>(null);
   useTopic<{ type: string; tournament: Tournament }>(`/topic/tournaments/${id}`, (m) => m.type === 'tournament' && setData(m.tournament));
+  useResync(() => void reload());
 
-  if (error) return <ProblemScreen error={error} />;
+  if (error && !t) return <ProblemScreen error={error} />;
   if (loading && !t) return <Loading label="Henter turneringen" />;
   if (!t || !user) return null;
 
@@ -97,7 +98,7 @@ function SignUp({ tournament, isAdmin, onChange }: { tournament: Tournament; isA
           <li key={p.id} className="flex items-center justify-between py-2">
             <PlayerLink player={p.user} />
             {isAdmin && (
-              <button type="button" className="text-sm text-berry underline" onClick={async () => {
+              <button type="button" className="min-h-10 px-2 text-sm text-berry underline" onClick={async () => {
                 try { onChange(await api.delete<Tournament>(`/api/tournaments/${tournament.id}/participants/${p.user.id}`)); } catch (e) { setError(e as ApiError); }
               }}>Fjern</button>
             )}
@@ -106,8 +107,8 @@ function SignUp({ tournament, isAdmin, onChange }: { tournament: Tournament; isA
       </ul>
       {isAdmin && (
         <div className="mt-4 flex max-w-md items-end gap-2">
-          <div className="flex-1"><PlayerPicker label="Legg til spiller" users={available} value={pick} onChange={setPick} /></div>
-          <Button disabled={pick === ''} onClick={async () => {
+          <div className="min-w-0 flex-1"><PlayerPicker label="Legg til spiller" users={available} value={pick} onChange={setPick} /></div>
+          <Button className="shrink-0 whitespace-nowrap" disabled={pick === ''} onClick={async () => {
             setError(null);
             try { onChange(await api.post<Tournament>(`/api/tournaments/${tournament.id}/participants`, { userId: pick })); setPick(''); } catch (e) { setError(e as ApiError); }
           }}>Legg til</Button>
@@ -131,7 +132,7 @@ function Standings({ tournament, knockout }: { tournament: Tournament; knockout:
       <div className="overflow-x-auto">
         <table className="w-full">
           <thead>
-            <tr className="border-b-2 border-spruce text-left">
+            <tr className="whitespace-nowrap border-b-2 border-spruce text-left">
               <th className="py-2 pr-2 font-semibold">#</th>
               <th className="py-2 pr-2 font-semibold">Spiller</th>
               <th className="py-2 pr-2 text-right font-semibold">{knockout ? 'Seire' : 'Poeng'}</th>

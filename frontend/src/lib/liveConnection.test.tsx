@@ -14,6 +14,7 @@ const stomp = vi.hoisted(() => {
       state.instances.push(this);
     }
     activate = vi.fn();
+    deactivate = vi.fn(async () => { this.connected = false; });
     subscribe(topic: string, callback: (m: { body: string }) => void) {
       const sub = { callback, active: true, unsubscribe: () => { sub.active = false; } };
       this.subscriptions.set(topic, sub);
@@ -34,7 +35,7 @@ const stomp = vi.hoisted(() => {
 vi.mock('@stomp/stompjs', () => ({ Client: stomp.FakeClient }));
 
 const { api } = await import('./api');
-const { useTopic } = await import('./live');
+const { disconnectLive, useResync, useTopic, POLL_MS } = await import('./live');
 
 function Listener({ topic, onMessage }: { topic: string | null; onMessage: (body: unknown) => void }) {
   useTopic(topic, onMessage);
@@ -90,5 +91,79 @@ describe('the shared live connection', () => {
     client.config.onStompError();
     expect(api.refresh).toHaveBeenCalledTimes(2);
     view.unmount();
+  });
+});
+
+describe('while the socket cannot connect', () => {
+  function Page({ onResync }: { onResync: () => void }) {
+    useTopic('/topic/tv', () => {});
+    useResync(onResync);
+    return null;
+  }
+  afterEach(() => {
+    vi.useRealTimers();
+    Reflect.deleteProperty(document, 'visibilityState');
+  });
+
+  it('fetches the page now and then instead, and stops once the socket is back', async () => {
+    vi.useFakeTimers();
+    const client = stomp.state.instances[0];
+    client.connected = false;
+    const onResync = vi.fn();
+    const view = render(<Page onResync={onResync} />);
+    act(() => { vi.advanceTimersByTime(POLL_MS * 2); });
+    expect(onResync).toHaveBeenCalledTimes(2);
+
+    client.connected = true;
+    act(() => { vi.advanceTimersByTime(POLL_MS * 3); });
+    expect(onResync).toHaveBeenCalledTimes(2);
+
+    client.connected = false;
+    view.unmount();
+    act(() => { vi.advanceTimersByTime(POLL_MS * 3); });
+    expect(onResync).toHaveBeenCalledTimes(2);
+  });
+
+  it('leaves the server alone while the page is hidden', () => {
+    vi.useFakeTimers();
+    stomp.state.instances[0].connected = false;
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' });
+    const onResync = vi.fn();
+    const view = render(<Page onResync={onResync} />);
+    act(() => { vi.advanceTimersByTime(POLL_MS * 3); });
+    expect(onResync).not.toHaveBeenCalled();
+    view.unmount();
+  });
+});
+
+describe('when nobody is signed in any more', () => {
+  it('stops trying to connect once the session is over, and starts again after the next login', async () => {
+    const client = stomp.state.instances.at(-1)!;
+    vi.mocked(api.getAccessToken).mockReturnValue(null);
+    vi.mocked(api.refresh).mockResolvedValue(false);
+    vi.spyOn(api, 'refreshMayStillWork').mockReturnValue(false);
+    await act(() => client.config.beforeConnect());
+    expect(client.deactivate).toHaveBeenCalled();
+
+    vi.mocked(api.getAccessToken).mockReturnValue('token-3');
+    const before = stomp.state.instances.length;
+    const view = render(<Listener topic="/topic/tv" onMessage={vi.fn()} />);
+    expect(stomp.state.instances).toHaveLength(before + 1);
+    view.unmount();
+  });
+
+  it('keeps trying while the server is only having trouble', async () => {
+    const client = stomp.state.instances.at(-1)!;
+    vi.mocked(api.getAccessToken).mockReturnValue(null);
+    vi.mocked(api.refresh).mockResolvedValue(false);
+    vi.spyOn(api, 'refreshMayStillWork').mockReturnValue(true);
+    await act(() => client.config.beforeConnect());
+    expect(client.deactivate).not.toHaveBeenCalled();
+  });
+
+  it('closes the connection on logout', () => {
+    const client = stomp.state.instances.at(-1)!;
+    disconnectLive();
+    expect(client.deactivate).toHaveBeenCalled();
   });
 });

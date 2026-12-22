@@ -169,9 +169,11 @@ sequenceDiagram
   instance awake while a TV is showing a game.
 - **TV selection**, in priority order:
   1. the featured game while it is live;
-  2. the most recently active live game;
-  3. the featured game after it ends;
-  4. the latest finished game.
+  2. a live game that ended less than 10 seconds ago, so the result is seen before the TV moves on
+     (the page asks again when `holdMs` has passed; results typed in afterwards don't count);
+  3. the most recently active live game;
+  4. the featured game after it ends;
+  5. the latest finished game.
 
 ![TV mode following a live game](images/tv-mode.png)
 

@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, type SessionResponse } from './api';
+import { disconnectLive } from './live';
 import type { User } from './types';
 
 export interface AuthState {
@@ -61,6 +62,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // Nothing left to end on the server.
     } finally {
+      disconnectLive();
       api.setAccessToken(null);
       setUser(null);
       stopRestoring();

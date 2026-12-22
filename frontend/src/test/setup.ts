@@ -16,5 +16,8 @@ class ResizeObserverStub {
 }
 globalThis.ResizeObserver ??= ResizeObserverStub as unknown as typeof ResizeObserver;
 
+// jsdom has no scrolling either. (The engine tests run in plain Node, without a window.)
+if (typeof window !== 'undefined') window.scrollTo = () => {};
+
 // The real board needs layout to size its squares; see test/boardMock.tsx.
 vi.mock('react-chessboard', () => import('./boardMock'));

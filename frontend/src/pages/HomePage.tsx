@@ -7,11 +7,12 @@ import { Empty, ErrorNotice, LiveDot, Loading, PlayerBadge, SectionTitle, Tabs }
 import { useAuth } from '../lib/auth';
 import { START_FEN } from '../lib/chess';
 import { CATEGORY_LABEL, FORMAT_LABEL, resultMark, TOURNAMENT_STATUS_LABEL } from '../lib/format';
-import { useTopic } from '../lib/live';
+import { useResync } from '../lib/live';
 import { openingTitle } from '../lib/openings';
 import { greeting } from '../lib/players';
-import type { Category, Game, GameListItem, LeaderboardRow, TournamentSummary, TvState } from '../lib/types';
+import type { Category, Game, GameListItem, LeaderboardRow, TournamentSummary } from '../lib/types';
 import { useApi } from '../lib/useApi';
+import { useTv } from '../lib/useTv';
 
 const ACTION = 'inline-flex min-h-12 items-center justify-center rounded-lg px-5 py-2 font-bold';
 
@@ -37,8 +38,7 @@ function Welcome({ waiting }: { waiting: number }) {
 
 /** The game on the table: the live one if there is one, otherwise the last one played. */
 function OnTheTable() {
-  const tv = useApi<TvState>('/api/tv');
-  useTopic<TvState>('/topic/tv', (state) => tv.setData(state));
+  const tv = useTv();
   const game = tv.data?.game;
   const last = game?.moves.at(-1);
 
@@ -109,6 +109,7 @@ export function HomePage() {
   const tournaments = useApi<TournamentSummary[]>('/api/tournaments');
   const open = tournaments.data?.filter((t) => t.status === 'ACTIVE' || t.status === 'DRAFT') ?? [];
   const waiting = pending.data?.length ?? 0;
+  useResync(() => { void pending.reload(); void recent.reload(); });
 
   return (
     <div className="flex flex-col gap-12">

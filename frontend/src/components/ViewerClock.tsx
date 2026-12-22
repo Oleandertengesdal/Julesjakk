@@ -21,7 +21,7 @@ export function PlayerClock({ clock, side, size = 'md' }: { clock: ServerClock |
   const ms = side === 'WHITE' ? left.white : left.black;
   const running = clock.running === side;
   const low = ms < 20_000;
-  const text = size === 'xl' ? 'text-5xl sm:text-6xl' : 'text-2xl';
+  const text = size === 'xl' ? 'text-5xl sm:text-6xl portrait:text-4xl' : 'text-2xl';
   return (
     <span role="timer" aria-label={`${side === 'WHITE' ? 'Hvits' : 'Svarts'} klokke${running ? ', går' : ''}`}
       className={`inline-flex items-center gap-2 rounded-md px-3 py-1 font-extrabold tabular ${text} ${

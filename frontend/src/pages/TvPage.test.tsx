@@ -35,6 +35,39 @@ describe('TvPage', () => {
     expect(screen.getByText('Avgjort ved oppgitt')).toBeInTheDocument();
   });
 
+  it('leaves a result on the screen, then asks what to show next', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let answer = makeTv();
+      const api = mockApi({ get: [['/api/tv', () => answer]] });
+      renderPage(<TvPage />, { url: '/tv' });
+      await screen.findByText('Trekk 2');
+      act(() => emit('/topic/tv', makeTv({ game: makeGame({ status: 'PENDING', result: 'WHITE_WIN', termination: 'CHECKMATE' }),
+        reason: 'JUST_FINISHED', holdMs: 10_000 })));
+      expect(screen.getByText('Kari vant!')).toBeInTheDocument();
+      expect(screen.getByText('1–0')).toBeInTheDocument();
+      expect(screen.getByText(/^Ferdig, Lyn 5\+3/)).toBeInTheDocument();
+
+      answer = makeTv({ game: { ...makeTv().game!, id: 18, white: ola, black: kari } });
+      const asked = () => api.get.mock.calls.filter(([path]) => path === '/api/tv').length;
+      const before = asked();
+      await act(async () => { await vi.advanceTimersByTimeAsync(9000); });
+      expect(asked()).toBe(before);
+      await act(async () => { await vi.advanceTimersByTimeAsync(2000); });
+      expect(asked()).toBe(before + 1);
+      expect(await screen.findByText('Trekk 2')).toBeInTheDocument();
+      expect(screen.queryByText('Kari vant!')).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('calls a drawn game a draw', async () => {
+    mockApi({ get: [['/api/tv', makeTv({ game: makeGame({ status: 'FINISHED', result: 'DRAW', termination: 'AGREEMENT' }), reason: 'JUST_FINISHED', holdMs: 5000 })]] });
+    renderPage(<TvPage />, { url: '/tv' });
+    expect(await screen.findByText('Remis!')).toBeInTheDocument();
+  });
+
   it('shows the clocks the phone at the board is running', async () => {
     const tv = makeTv();
     tv.game!.clock = { initialMs: 300_000, incrementMs: 3000, whiteMs: 184_000, blackMs: 9_500, running: null, sequence: 8,

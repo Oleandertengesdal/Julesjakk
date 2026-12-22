@@ -39,7 +39,7 @@ export function useGameAnalysis(game: Game | null, canSave: boolean) {
     setProgress(0);
     const { driver, terminate } = createBrowserEngine();
     try {
-      const fens = [START_FEN, ...game.moves.map((m) => m.fen)];
+      const fens = [game.initialFen ?? START_FEN, ...game.moves.map((m) => m.fen)];
       const evals: PositionEval[] = [];
       for (let i = 0; i < fens.length; i++) {
         if (cancelled.current) return;

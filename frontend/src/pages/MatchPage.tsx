@@ -11,6 +11,7 @@ import { useEngineLines } from '../analysis/useEngineLines';
 import { useGameAnalysis, type GameAnalysis } from '../analysis/useGameAnalysis';
 import { Board } from '../components/Board';
 import { EnginePanel, lineArrows } from '../components/EnginePanel';
+import { canRematch, Rematch } from '../components/Rematch';
 import { ProblemScreen } from '../components/ErrorScreens';
 import { EvalBar } from '../components/EvalBar';
 import { MatchupCard } from '../components/MatchupCard';
@@ -39,8 +40,15 @@ export default function MatchPage() {
   const { data: game, setData: setGame, error, loading, reload } = useApi<Game>(`/api/games/${id}`);
   useTopic<{ type: string; game: Game }>(`/topic/games/${id}`, (message) => message.type === 'game' && setGame(message.game));
   useResync(() => void reload());
+  // The result, "Bekreft" and "Omkamp" are at the top, but the form that ends a game is far down on a phone.
+  const live = game?.status === 'LIVE';
+  const wasLive = useRef(live);
+  useEffect(() => {
+    if (wasLive.current && !live) window.scrollTo(0, 0);
+    wasLive.current = live;
+  }, [live]);
 
-  if (error) return <ProblemScreen error={error} />;
+  if (error && !game) return <ProblemScreen error={error} />;
   if (loading && !game) return <Loading label="Henter partiet" />;
   if (!game || !user) return null;
 
@@ -55,6 +63,7 @@ export default function MatchPage() {
       {game.status === 'LIVE' && <Live game={game} canAct={canAct} engineAllowed={!isPlayer} viewerIsBlack={game.black.id === user.id}
         onChange={setGame} onConflict={reload} />}
       {game.status === 'PENDING' && <Pending game={game} userId={user.id} isAdmin={isAdmin} canAct={canAct} onChange={setGame} />}
+      {canAct && canRematch(game) && <Rematch key={game.id} game={game} />}
       {(game.status === 'FINISHED' || game.status === 'PENDING' || game.status === 'REJECTED' || game.status === 'ABORTED' || game.status === 'ANNULLED') && game.plyCount > 0 && (
         <Recap game={game} canSave={canAct} />
       )}
@@ -350,11 +359,19 @@ function Live({ game, canAct, engineAllowed, viewerIsBlack, onChange, onConflict
 }
 
 function FeatureToggle({ game, onChange }: { game: Game; onChange: (g: Game) => void }) {
+  const [error, setError] = useState<ApiError | null>(null);
+  async function toggle() {
+    setError(null);
+    try {
+      onChange(await api.post<Game>(`/api/admin/games/${game.id}/feature`, { featured: !game.featured }));
+    } catch (e) {
+      setError(e as ApiError);
+    }
+  }
   return (
-    <div>
-      <Button variant="quiet" onClick={async () => onChange(await api.post<Game>(`/api/admin/games/${game.id}/feature`, { featured: !game.featured }))}>
-        {game.featured ? 'Fjern fra TV' : 'Vis på TV'}
-      </Button>
+    <div className="flex flex-col items-start gap-3">
+      <Button variant="quiet" onClick={() => void toggle()}>{game.featured ? 'Fjern fra TV' : 'Vis på TV'}</Button>
+      <ErrorNotice error={error} />
     </div>
   );
 }
@@ -456,7 +473,7 @@ function Recap({ game, canSave }: { game: Game; canSave: boolean }) {
   const [variation, setVariation] = useState<Variation | null>(null);
   const [step, setStep] = useState(0);
   const [tab, setTab] = useState<'moves' | 'engine'>('moves');
-  const mainFen = (p: number) => (p === 0 ? START_FEN : game.moves[p - 1].fen);
+  const mainFen = (p: number) => (p === 0 ? game.initialFen ?? START_FEN : game.moves[p - 1].fen);
   const fen = variation ? (step > 0 ? variation.moves[step - 1].fen : mainFen(variation.base)) : mainFen(ply);
   const engineOn = tab === 'engine' || variation !== null;
   const lines = useEngineLines(fen, engineOn);
@@ -514,7 +531,7 @@ function Recap({ game, canSave }: { game: Game; canSave: boolean }) {
   }
 
   const moveAnalysis = !variation && analysis && ply > 0 ? analysis.moves[ply - 1] : null;
-  const savedScore = analysis && !variation ? (ply === 0 ? { cp: 15 } : moveAnalysis ? toScore(moveAnalysis) : null) : null;
+  const savedScore = analysis && !variation ? (ply === 0 ? (game.initialFen ? null : { cp: 15 }) : moveAnalysis ? toScore(moveAnalysis) : null) : null;
   const barScore = engineOn ? (lines?.lines[0]?.score ?? savedScore) : savedScore;
   const showBar = analysis !== null || engineOn;
   const betterMove = moveAnalysis && MISTAKES.includes(moveAnalysis.classification) ? moveAnalysis.best : null;

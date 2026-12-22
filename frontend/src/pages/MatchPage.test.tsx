@@ -1,4 +1,4 @@
-import { act, fireEvent, screen, within } from '@testing-library/react';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../lib/api';
 import { START_FEN } from '../lib/chess';
@@ -477,5 +477,90 @@ describe('cancelling a rejection', () => {
       { user: olaUser, post: [['/api/games/17/reject', makeGame({ status: 'REJECTED' })]] });
     await user.click(screen.getByRole('button', { name: 'Avvis' }));
     expect(api.post).not.toHaveBeenCalled();
+  });
+});
+
+describe('when something goes wrong around a game', () => {
+  it('keeps the board when a reload in the background fails', async () => {
+    let answer: unknown = makeGame({ status: 'LIVE', result: undefined, termination: undefined, plyCount: 0, currentFen: START_FEN });
+    mockApi({ get: [['/api/games/17', () => answer], ['/api/games/17/preview', makeMatchup()]] });
+    renderPage(<MatchPage />, { url: '/matches/17', route: '/matches/:id' });
+    await screen.findByRole('heading', { level: 1 });
+    answer = new ApiError(0, 'CHESS-CLIENT-001', 'Ingen kontakt.', null);
+    await act(async () => resync());
+    expect(board('live-17')).toBeInTheDocument();
+  });
+
+  it('says why a game could not be put on TV', async () => {
+    const { user } = await open(makeGame({ status: 'LIVE', result: undefined, plyCount: 0 }), { user: adminUser,
+      post: [['/api/admin/games/17/feature', new ApiError(409, 'CHESS-GAME-003', 'Partiet er avsluttet.', null)]] });
+    await user.click(screen.getByRole('button', { name: 'Vis på TV' }));
+    expect(await screen.findByText(/Partiet er avsluttet/)).toBeInTheDocument();
+  });
+
+  it('starts the review of a set-up position from that position', async () => {
+    const initialFen = '4k3/8/8/8/8/8/4P3/4K3 w - - 0 1';
+    const { user } = await open(makeGame({ initialFen, plyCount: 1,
+      moves: [{ ply: 1, san: 'e4', uci: 'e2e4', fen: '4k3/8/8/8/4P3/8/8/4K3 b - - 0 1' }] }));
+    await user.click(screen.getByRole('button', { name: 'Til start' }));
+    expect(board('recap-17')).toHaveAttribute('data-fen', initialFen);
+    evaluate.mockClear();
+    await user.click(screen.getByRole('button', { name: /analys/i }));
+    expect(evaluate).toHaveBeenNthCalledWith(1, initialFen, expect.anything());
+  });
+});
+
+describe('Omkamp', () => {
+  const next = makeGame({ id: 18, status: 'LIVE', result: undefined, white: ola, black: kari });
+  afterEach(() => localStorage.clear());
+
+  it('starts the same game again with the colours swapped', async () => {
+    const { user, api } = await open(finished(), { post: [['/api/games/17/rematch', next]] });
+    expect(screen.getByText(/Ola får hvit/)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Omkamp' }));
+    expect(api.post).toHaveBeenCalledWith('/api/games/17/rematch', {});
+    await waitFor(() => expect(api.get).toHaveBeenCalledWith('/api/games/18'));
+  });
+
+  it('takes the phone that was the chess clock straight to the new clock', async () => {
+    localStorage.setItem('sjakkportal.clock.phone', '17');
+    const { user } = await open(finished(), { post: [['/api/games/17/rematch', next]] });
+    await user.click(screen.getByRole('button', { name: 'Omkamp' }));
+    expect(await screen.findByText('Side: /matches/18/klokke')).toBeInTheDocument();
+  });
+
+  it('can be used while the result waits for confirmation', async () => {
+    await open(finished({ status: 'PENDING', confirmedBy: undefined }));
+    expect(screen.getByRole('button', { name: 'Omkamp' })).toBeInTheDocument();
+  });
+
+  it('is only for the players and admins, and not for tournament, imported or unfinished games', async () => {
+    for (const [game, user] of [[finished(), makeUser(per)], [finished({ tournamentPairingId: 4 }), kariUser], [finished({ source: 'LICHESS' }), kariUser],
+      [finished({ status: 'ANNULLED' }), kariUser], [makeGame({ status: 'LIVE', result: undefined }), kariUser]] as const) {
+      const { unmount } = await open(game, { user });
+      expect(screen.queryByRole('button', { name: 'Omkamp' })).toBeNull();
+      unmount();
+    }
+  });
+
+  it('says why it did not work', async () => {
+    const { user } = await open(finished(), { post: [['/api/games/17/rematch', new ApiError(404, 'CHESS-USER-001', 'Brukeren finnes ikke.', null)]] });
+    await user.click(screen.getByRole('button', { name: 'Omkamp' }));
+    expect(await screen.findByText('Brukeren finnes ikke.')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Omkamp' })).toBeEnabled();
+  });
+});
+
+describe('when the game on the page ends', () => {
+  it('goes to the top, where the result and what to do next are', async () => {
+    const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {});
+    await open(makeGame({ status: 'LIVE', result: undefined, plyCount: 0 }));
+    act(() => emit('/topic/games/17', { type: 'game', game: makeGame({ status: 'LIVE', result: undefined, plyCount: 0, featured: true }) }));
+    expect(scroll).not.toHaveBeenCalled();
+    act(() => emit('/topic/games/17', { type: 'game', game: finished({ status: 'PENDING' }) }));
+    expect(scroll).toHaveBeenCalledWith(0, 0);
+    scroll.mockClear();
+    act(() => emit('/topic/games/17', { type: 'game', game: finished() }));
+    expect(scroll).not.toHaveBeenCalled();
   });
 });

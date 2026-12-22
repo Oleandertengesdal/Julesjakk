@@ -5,6 +5,7 @@ import java.time.Instant;
 import java.util.Optional;
 import java.util.UUID;
 import no.sjakkportal.config.SjakkportalProperties;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.jdbc.core.simple.JdbcClient;
 import org.springframework.stereotype.Component;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,10 +37,12 @@ public class RefreshTokens {
 
     private final JdbcClient jdbc;
     private final SjakkportalProperties properties;
+    private final ApplicationEventPublisher events;
 
-    public RefreshTokens(JdbcClient jdbc, SjakkportalProperties properties) {
+    public RefreshTokens(JdbcClient jdbc, SjakkportalProperties properties, ApplicationEventPublisher events) {
         this.jdbc = jdbc;
         this.properties = properties;
+        this.events = events;
     }
 
     public long ttlSeconds() {
@@ -95,17 +98,25 @@ public class RefreshTokens {
                 && jdbc.sql("UPDATE refresh_token SET revoked_at = now() WHERE id = ? AND revoked_at IS NULL").param(successorId).update() == 1;
     }
 
+    /**
+     * Logs one device out. The whole family goes, not only this token: the browser may hold the token before
+     * the newest one, and the newest would otherwise stay valid for whoever has the older.
+     */
     @Transactional
     public void revoke(String rawToken) {
         if (rawToken != null && !rawToken.isBlank() && rawToken.length() <= 200) {
-            jdbc.sql("UPDATE refresh_token SET revoked_at = now() WHERE token_hash = ? AND revoked_at IS NULL")
+            jdbc.sql("""
+                            UPDATE refresh_token SET revoked_at = now() WHERE revoked_at IS NULL
+                              AND family_id = (SELECT family_id FROM refresh_token WHERE token_hash = ?)""")
                     .param(Tokens.sha256(rawToken)).update();
         }
     }
 
+    /** Ends every login of a user (new password, disabled account), open live connections included. */
     @Transactional
     public void revokeAllFor(long userId) {
         jdbc.sql("UPDATE refresh_token SET revoked_at = now() WHERE user_id = ? AND revoked_at IS NULL").param(userId).update();
+        events.publishEvent(new SessionsRevokedEvent(userId));
     }
 
     private String insert(long userId, UUID family) {

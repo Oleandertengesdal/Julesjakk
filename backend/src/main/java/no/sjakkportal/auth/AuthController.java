@@ -95,6 +95,8 @@ public class AuthController {
 
     @PostMapping("/change-password")
     ResponseEntity<Void> changePassword(@Valid @RequestBody ChangePasswordRequest body, @AuthenticationPrincipal CurrentUser user) {
+        // Knowing the current password is what protects the account from someone who only borrowed the phone.
+        guards.limit(guards.limits().loginPolicy(), "change-password|" + user.id());
         authService.changePassword(user.id(), body.currentPassword(), body.newPassword());
         return ResponseEntity.noContent().header(HttpHeaders.SET_COOKIE, cookie("", Duration.ZERO)).build();
     }

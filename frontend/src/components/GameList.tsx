@@ -17,7 +17,7 @@ export function GameList({ games, highlightUser }: { games: GameListItem[]; high
             <span className="grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center gap-2 sm:gap-3">
               <span className={`flex min-w-0 items-center justify-end gap-2 text-right ${game.white.id === highlightUser ? 'font-bold' : ''}`}>
                 <span className="flex min-w-0 flex-col items-end sm:flex-row sm:items-center sm:gap-2">
-                  <span className="[overflow-wrap:anywhere]">{game.white.displayName}</span>
+                  <span className="hyphens-auto break-words text-[0.9rem] leading-snug sm:text-base">{game.white.displayName}</span>
                   <Delta value={game.whiteRatingDelta} className="text-sm" />
                 </span>
                 <PlayerBadge player={game.white} size="sm" />
@@ -28,7 +28,7 @@ export function GameList({ games, highlightUser }: { games: GameListItem[]; high
               <span className={`flex min-w-0 items-center gap-2 ${game.black.id === highlightUser ? 'font-bold' : ''}`}>
                 <PlayerBadge player={game.black} size="sm" />
                 <span className="flex min-w-0 flex-col items-start sm:flex-row sm:items-center sm:gap-2">
-                  <span className="[overflow-wrap:anywhere]">{game.black.displayName}</span>
+                  <span className="hyphens-auto break-words text-[0.9rem] leading-snug sm:text-base">{game.black.displayName}</span>
                   <Delta value={game.blackRatingDelta} className="text-sm" />
                 </span>
               </span>

@@ -34,6 +34,8 @@ export function useTopic<T>(topic: string | null, onMessage: (body: T) => void):
   }, [topic]);
 }
 
+export function disconnectLive(): void {}
+
 export function resolveSocketUrl(): string {
   return 'ws://test/ws';
 }

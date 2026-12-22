@@ -77,10 +77,11 @@ public class AuthService {
             throw new ChessException(ErrorCode.VALIDATION_FAILED);
         }
         PasswordPolicy.check(username, password);
+        // The invite first: without a valid one, nobody gets to find out which usernames exist.
+        long inviteId = inviteService.claim(inviteCode);
         if (users.existsByUsername(username)) {
             throw new ChessException(ErrorCode.AUTH_USERNAME_TAKEN);
         }
-        long inviteId = inviteService.claim(inviteCode);
         // Two requests can both pass the existence check; ON CONFLICT lets the loser fail cleanly
         // (a plain unique-violation would abort the PostgreSQL transaction mid-flight).
         Optional<Long> userId = jdbc.sql("""

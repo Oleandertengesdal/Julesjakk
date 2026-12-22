@@ -8,6 +8,9 @@ import { api } from './api';
  */
 type Listener = (body: unknown) => void;
 
+/** How often an open page fetches its state while the socket is down. */
+export const POLL_MS = 15_000;
+
 const listeners = new Map<string, Set<Listener>>();
 const subscriptions = new Map<string, StompSubscription>();
 const resyncListeners = new Set<() => void>();
@@ -38,8 +41,13 @@ function ensureClient(): Client {
     heartbeatOutgoing: 10000,
     beforeConnect: async () => {
       // The access token may have expired while the socket was down.
-      if (!api.getAccessToken()) await api.refresh();
-      client!.connectHeaders = { Authorization: `Bearer ${api.getAccessToken() ?? ''}` };
+      if (!api.getAccessToken() && !(await api.refresh()) && !api.refreshMayStillWork()) {
+        // The session is over: asking again every few seconds would only keep the server and database awake.
+        disconnectLive();
+        return;
+      }
+      if (!client) return; // signed out meanwhile
+      client.connectHeaders = { Authorization: `Bearer ${api.getAccessToken() ?? ''}` };
     },
     onConnect: () => {
       subscriptions.clear();
@@ -55,6 +63,15 @@ function ensureClient(): Client {
   });
   client.activate();
   return client;
+}
+
+/** Ends the connection when the user signs out. The next page that listens opens a new one. */
+export function disconnectLive(): void {
+  const old = client;
+  client = null;
+  subscriptions.clear();
+  connectedBefore = false;
+  void old?.deactivate();
 }
 
 function subscribe(topic: string) {
@@ -97,6 +114,8 @@ export function useTopic<T>(topic: string | null, onMessage: (body: T) => void):
 /**
  * Calls {@code onResync} when the page may have missed updates: after the socket reconnects (a server
  * restart, a Wi-Fi blip) and when the page comes back into view (a phone unlocked, a tab switched to).
+ * While the socket cannot connect at all (a network that blocks WebSockets, a wrong VITE_WS_URL), a page
+ * in view is refreshed every {@link POLL_MS} instead, so the TV is late rather than stuck.
  */
 export function useResync(onResync: () => void): void {
   const handler = useRef(onResync);
@@ -109,7 +128,11 @@ export function useResync(onResync: () => void): void {
     };
     resyncListeners.add(listener);
     document.addEventListener('visibilitychange', onVisible);
+    const poll = setInterval(() => {
+      if (client && !client.connected) onVisible();
+    }, POLL_MS);
     return () => {
+      clearInterval(poll);
       resyncListeners.delete(listener);
       document.removeEventListener('visibilitychange', onVisible);
     };

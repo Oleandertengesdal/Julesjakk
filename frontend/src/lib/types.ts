@@ -45,6 +45,8 @@ export interface Game {
   confirmedBy?: PlayerRef;
   rejectionReason?: string;
   plyCount: number;
+  /** Where the game started, when it was not the usual position (a PGN with a FEN tag). */
+  initialFen?: string;
   currentFen?: string;
   comment?: string;
   playedAt: string;
@@ -208,7 +210,9 @@ export interface Tournament {
 
 export interface TvState {
   game: Game | null;
-  reason: 'FEATURED' | 'LIVE' | 'RECENT' | null;
+  reason: 'FEATURED' | 'JUST_FINISHED' | 'LIVE' | 'RECENT' | null;
+  /** With JUST_FINISHED: how long the result stays before another live game takes over. */
+  holdMs?: number | null;
   whiteRating: number | null;
   blackRating: number | null;
   tournament: { id: number; name: string; format: TournamentFormat; standings: Standing[] } | null;

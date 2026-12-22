@@ -71,6 +71,14 @@ describe('ClockPage', () => {
       NO_WAIT);
   });
 
+  it('remembers that this phone is the chess clock once it is used, for a rematch', async () => {
+    vi.spyOn(api, 'put').mockResolvedValue({});
+    await renderClock(liveGame());
+    expect(localStorage.getItem('sjakkportal.clock.phone')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: /Ola/ }));
+    expect(localStorage.getItem('sjakkportal.clock.phone')).toBe('17');
+  });
+
   it('pauses and resumes', async () => {
     const put = vi.spyOn(api, 'put').mockResolvedValue({});
     await renderClock(liveGame());

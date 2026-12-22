@@ -2,7 +2,7 @@ import { act, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { kari, leaderboard, makeGame, makeListItem, makeTournamentSummary, makeTv, ola } from '../test/fixtures';
 import { mockApi, renderPage } from '../test/harness';
-import { emit } from '../test/liveMock';
+import { emit, resync } from '../test/liveMock';
 import { HomePage } from './HomePage';
 
 vi.mock('../lib/live', () => import('../test/liveMock'));
@@ -39,6 +39,23 @@ describe('HomePage', () => {
     expect(screen.getByText('Siste parti')).toBeInTheDocument();
     expect(screen.getByText(/endte 0–1/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Se gjennom partiet' })).toBeInTheDocument();
+  });
+
+  it('catches up with everything it shows after the connection was lost', async () => {
+    const api = mockApi({ get: base });
+    renderPage(<HomePage />, { url: '/' });
+    await screen.findByText('Spilles nå');
+    api.get.mockClear();
+    await act(async () => resync());
+    const asked = api.get.mock.calls.map(([path]) => path);
+    expect(asked).toEqual(expect.arrayContaining(['/api/tv', '/api/games/pending', '/api/games?limit=8']));
+  });
+
+  it('calls a game that just ended the last game', async () => {
+    mockApi({ get: [['/api/tv', makeTv({ game: makeGame({ status: 'PENDING', result: 'WHITE_WIN' }), reason: 'JUST_FINISHED', holdMs: 8000 })],
+      ...base.filter(([p]) => p !== '/api/tv')] });
+    renderPage(<HomePage />, { url: '/' });
+    expect(await screen.findByText('Siste parti')).toBeInTheDocument();
   });
 
   it('invites the first game when there is nothing yet', async () => {

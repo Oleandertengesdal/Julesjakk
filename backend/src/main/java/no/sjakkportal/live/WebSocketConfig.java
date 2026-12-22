@@ -18,6 +18,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.web.socket.config.annotation.EnableWebSocketMessageBroker;
 import org.springframework.web.socket.config.annotation.StompEndpointRegistry;
 import org.springframework.web.socket.config.annotation.WebSocketMessageBrokerConfigurer;
+import org.springframework.web.socket.config.annotation.WebSocketTransportRegistration;
 
 /**
  * STOMP over a plain WebSocket at {@code /ws}. Clients only subscribe; everything they may change
@@ -29,10 +30,17 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
 
     private final TokenAuthenticator authenticator;
     private final SjakkportalProperties properties;
+    private final LiveConnections connections;
 
-    public WebSocketConfig(TokenAuthenticator authenticator, SjakkportalProperties properties) {
+    public WebSocketConfig(TokenAuthenticator authenticator, SjakkportalProperties properties, LiveConnections connections) {
         this.authenticator = authenticator;
         this.properties = properties;
+        this.connections = connections;
+    }
+
+    @Override
+    public void configureWebSocketTransport(WebSocketTransportRegistration registration) {
+        registration.addDecoratorFactory(connections::track);
     }
 
     @Override
@@ -76,6 +84,7 @@ public class WebSocketConfig implements WebSocketMessageBrokerConfigurer {
                         throw new MessageDeliveryException("Authentication failed");
                     }
                     accessor.setUser(new UsernamePasswordAuthenticationToken(user, null, List.of()));
+                    connections.belongsTo(accessor.getSessionId(), user.id());
                 } else if (accessor.getCommand() == StompCommand.SEND) {
                     // Nothing is accepted from clients over the socket.
                     throw new MessageDeliveryException("Read-only connection");

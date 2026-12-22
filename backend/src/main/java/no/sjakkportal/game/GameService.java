@@ -85,6 +85,13 @@ public class GameService {
         events.publishEvent(new GameFinishedEvent(game));
     }
 
+    /** A game was ended with SQL (its tournament was cancelled): stop its clock and tell everyone watching. */
+    @Transactional(propagation = org.springframework.transaction.annotation.Propagation.MANDATORY)
+    public void aborted(long gameId) {
+        stopClock(gameId);
+        events.publishEvent(new GameChangedEvent(gameId));
+    }
+
     private void changed(Game game) {
         if (game.status != GameStatus.LIVE) {
             stopClock(game.id);
@@ -416,7 +423,35 @@ public class GameService {
         game.status = GameStatus.LIVE;
         game.initialFen = ChessRules.START_FEN;
         game.currentFen = ChessRules.START_FEN;
-        return view(games.saveAndFlush(game));
+        games.saveAndFlush(game);
+        changed(game);
+        return view(game);
+    }
+
+    /** @param created false when the two were already playing again, because the other one pressed first */
+    public record Rematch(GameView game, boolean created) {
+    }
+
+    /** Another live game between the same two players: same time and rating choice, colours swapped. */
+    @Transactional
+    public Rematch rematch(CurrentUser actor, long gameId) {
+        // The lock makes two players pressing at once take turns; the second then finds the first one's game.
+        Game last = lockForChange(actor, gameId);
+        if (last.status != GameStatus.FINISHED && last.status != GameStatus.PENDING || last.tournamentPairingId != null) {
+            throw new ChessException(ErrorCode.GAME_INVALID_STATE);
+        }
+        Optional<Long> playing = jdbc.sql("""
+                        SELECT id FROM game WHERE status = 'LIVE' AND tournament_pairing_id IS NULL AND played_at > :since
+                          AND ((white_id = :a AND black_id = :b) OR (white_id = :b AND black_id = :a))
+                        ORDER BY id DESC LIMIT 1""")
+                .param("since", java.sql.Timestamp.from(last.playedAt)).param("a", last.whiteId).param("b", last.blackId)
+                .query(Long.class).optional();
+        if (playing.isPresent()) {
+            return new Rematch(get(playing.get()), false);
+        }
+        // With a time control the category follows from it; games from before a rule change may have another one stored.
+        return new Rematch(startLive(actor, new LiveCommand(last.blackId, last.whiteId, last.rated,
+                last.timeControl == null ? last.category : null, last.timeControl)), true);
     }
 
     @Transactional
@@ -708,7 +743,7 @@ public class GameService {
                 game.source, players.get(game.whiteId), players.get(game.blackId),
                 game.registeredBy == null ? null : players.get(game.registeredBy),
                 game.confirmedBy == null ? null : players.get(game.confirmedBy), game.rejectionReason, game.plyCount,
-                game.currentFen, game.comment, game.playedAt, game.whiteRatingBefore, game.whiteRatingDelta,
+                ChessRules.START_FEN.equals(game.initialFen) ? null : game.initialFen, game.currentFen, game.comment, game.playedAt, game.whiteRatingBefore, game.whiteRatingDelta,
                 game.blackRatingBefore, game.blackRatingDelta, game.pgn, moves,
                 game.correctedAt == null ? null : new GameView.Correction(game.correctionReason, players.get(game.correctedBy), game.correctedAt),
                 clock(game.id), opening(game.id));

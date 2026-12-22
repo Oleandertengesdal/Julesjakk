@@ -1,5 +1,5 @@
 import { lazy, Suspense, type ReactNode } from 'react';
-import { createBrowserRouter, Outlet, RouterProvider } from 'react-router';
+import { createBrowserRouter, Outlet, RouterProvider, ScrollRestoration } from 'react-router';
 import { ErrorBoundary, NotFoundScreen } from './components/ErrorScreens';
 import { Layout } from './components/Layout';
 import { RequireAdmin, RequireAuth } from './components/RouteGuards';
@@ -35,6 +35,8 @@ function Root() {
     <ErrorBoundary>
       <WakeBanner />
       <Outlet />
+      {/* A new page starts at the top. Going back returns to about where you were, as far as the page has loaded. */}
+      <ScrollRestoration />
     </ErrorBoundary>
   );
 }

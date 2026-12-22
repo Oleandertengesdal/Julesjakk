@@ -57,9 +57,18 @@ function useSubmit<T>(action: () => Promise<T>, onDone: (result: T) => void) {
   return { error, busy, submit };
 }
 
-/** Only same-site paths are accepted as a redirect target after login. */
+/**
+ * Only same-site paths are accepted as a redirect target after login. The browser decides what is
+ * same-site, because it reads more as "//other.site" than meets the eye: "/\\other.site", for one.
+ */
 function safeNext(next: string | null): string {
-  return next && next.startsWith('/') && !next.startsWith('//') ? next : '/';
+  if (!next?.startsWith('/')) return '/';
+  try {
+    const url = new URL(next, window.location.origin);
+    return url.origin === window.location.origin ? url.pathname + url.search + url.hash : '/';
+  } catch {
+    return '/';
+  }
 }
 
 export function LoginPage() {

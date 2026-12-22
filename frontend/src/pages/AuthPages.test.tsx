@@ -57,9 +57,11 @@ describe('LoginPage', () => {
     expect(await screen.findByText('Partisiden')).toBeInTheDocument();
   });
 
-  it('ignores a redirect to another site', async () => {
+  // Browsers read "\\" as "/" and skip tabs and line breaks, so all of these are "//evil.example".
+  it.each(['//evil.example/phish', '/\\evil.example/phish', '/\t/evil.example/phish', '/\n\\evil.example', 'https://evil.example', 'javascript:alert(1)',
+  ])('ignores a redirect to another site: %j', async (next) => {
     login.mockResolvedValue({ mustChangePassword: false });
-    renderAt('/login?next=%2F%2Fevil.example%2Fphish');
+    renderAt(`/login?next=${encodeURIComponent(next)}`);
     await userEvent.type(screen.getByLabelText('Brukernavn'), 'kari');
     await userEvent.type(screen.getByLabelText('Passord'), 'riktig-passord');
     await userEvent.click(screen.getByRole('button', { name: 'Logg inn' }));

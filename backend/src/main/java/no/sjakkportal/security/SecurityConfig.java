@@ -3,6 +3,7 @@ package no.sjakkportal.security;
 import java.util.List;
 import no.sjakkportal.common.error.ErrorCode;
 import no.sjakkportal.common.web.Problems;
+import no.sjakkportal.common.web.RequestSizeFilter;
 import no.sjakkportal.config.SjakkportalProperties;
 import no.sjakkportal.ratelimit.RateLimiter;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
@@ -64,7 +65,8 @@ public class SecurityConfig {
                                 request, response)))
                 .addFilterBefore(jwtFilter, UsernamePasswordAuthenticationFilter.class)
                 // Spring's CORS filter answers a foreign origin with a bare 403; this turns it into a problem document.
-                .addFilterBefore(new ForeignOriginFilter(properties.cors().allowedOrigins(), problems), CorsFilter.class);
+                .addFilterBefore(new ForeignOriginFilter(properties.cors().allowedOrigins(), problems), CorsFilter.class)
+                .addFilterBefore(new RequestSizeFilter(problems), CorsFilter.class);
         return http.build();
     }
 

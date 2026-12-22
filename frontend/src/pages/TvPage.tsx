@@ -6,10 +6,8 @@ import { Board } from '../components/Board';
 import { EvalBar } from '../components/EvalBar';
 import { capturedPieces, START_FEN } from '../lib/chess';
 import { CATEGORY_LABEL, formatTimeControl, resultMark, TERMINATION_LABEL } from '../lib/format';
-import { useResync, useTopic } from '../lib/live';
 import { useWakeLock } from '../lib/useWakeLock';
-import { useApi } from '../lib/useApi';
-import type { TvState } from '../lib/types';
+import { useTv } from '../lib/useTv';
 
 /**
  * The living-room screen: full spruce background, the board as large as the screen allows,
@@ -17,9 +15,7 @@ import type { TvState } from '../lib/types';
  * Keys: E toggles Stockfish, F toggles full screen.
  */
 export default function TvPage() {
-  const tv = useApi<TvState>('/api/tv');
-  useTopic<TvState>('/topic/tv', (state) => tv.setData(state));
-  useResync(() => void tv.reload());
+  const tv = useTv();
   const [showEval, setShowEval] = useState(() => localStorageFlag('sjakkportal.tv.eval'));
   const game = tv.data?.game ?? null;
   const fen = game?.currentFen ?? START_FEN;
@@ -47,14 +43,17 @@ export default function TvPage() {
   // Keep the screen awake on tablets and TVs while this page is open.
   useWakeLock();
 
+  const justEnded = tv.data?.reason === 'JUST_FINISHED' && game
+    ? (game.result === 'DRAW' ? 'Remis!' : `${(game.result === 'WHITE_WIN' ? game.white : game.black).displayName} vant!`)
+    : null;
   const moveNumber = game ? Math.ceil(game.plyCount / 2) : 0;
 
   return (
     <div className="flex h-dvh flex-col overflow-hidden bg-spruce text-snow">
-      <div className="flex min-h-0 flex-1 gap-[3vh] p-[3vh]">
-        <div className="flex h-full min-h-0 items-stretch gap-[1.5vh]">
+      <div className="flex min-h-0 flex-1 gap-[3vh] p-[3vh] portrait:flex-col portrait:overflow-y-auto">
+        <div className="flex h-full min-h-0 items-stretch gap-[1.5vh] portrait:h-auto portrait:shrink-0">
           {showEval && game && <EvalBar score={evaluation?.score ?? null} className="w-[2.2vh] min-w-4" />}
-          <div className="aspect-square h-full">
+          <div className="aspect-square h-full portrait:h-auto portrait:min-w-0 portrait:flex-1">
             <Board fen={fen} lastMoveUci={last?.uci} id="tv-board" label="Partiet som vises" />
           </div>
         </div>
@@ -69,13 +68,14 @@ export default function TvPage() {
                 </p>
                 <PlayerBlock name={game.black.displayName} rating={tv.data?.blackRating} pieces={captured.byBlack} advantage={-captured.balance} toMove={game.status === 'LIVE' && fen.split(' ')[1] === 'b'} />
                 {game.clock && <div className="mt-[1vh] pl-[2.6vh]"><PlayerClock clock={game.clock} side="BLACK" size="xl" /></div>}
-                <p className="my-[2vh] text-[9vh] font-extrabold leading-none tabular text-birch">
+                <p className="my-[2vh] text-[9vh] font-extrabold leading-none tabular text-birch portrait:my-[1vh] portrait:text-[3.6vh]">
                   {game.status === 'LIVE' ? `Trekk ${moveNumber || 1}` : resultMark(game.result)}
                 </p>
                 <PlayerBlock name={game.white.displayName} rating={tv.data?.whiteRating} pieces={captured.byWhite} advantage={captured.balance} toMove={game.status === 'LIVE' && fen.split(' ')[1] === 'w'} />
                 {game.clock && <div className="mt-[1vh] pl-[2.6vh]"><PlayerClock clock={game.clock} side="WHITE" size="xl" /></div>}
                 {game.status !== 'LIVE' && game.termination && <p className="mt-[2vh] text-[2.4vh] text-birch">Avgjort ved {TERMINATION_LABEL[game.termination]}</p>}
               </div>
+              {justEnded && <p role="status" className="my-[1vh] text-[6vh] font-extrabold leading-tight text-snow portrait:text-[3.6vh]">{justEnded}</p>}
               {last && <p className="text-[3vh] text-birch">Siste trekk <span className="font-extrabold text-snow">{last.san}</span></p>}
             </>
           ) : (
@@ -105,7 +105,7 @@ export default function TvPage() {
 function PlayerBlock({ name, rating, pieces, advantage, toMove }: { name: string; rating?: number | null; pieces: string[]; advantage: number; toMove: boolean }) {
   return (
     <div className={`border-l-[0.6vh] pl-[2vh] ${toMove ? 'border-berry' : 'border-transparent'}`}>
-      <p className="truncate text-[6vh] font-extrabold leading-tight">{name}</p>
+      <p className="truncate text-[6vh] font-extrabold leading-tight portrait:whitespace-normal portrait:text-[3.6vh]">{name}</p>
       <p className="text-[3vh] tabular text-birch">
         {rating ?? ''}
         <span className="ml-[2vh] text-[3.2vh] tracking-tight">{pieces.join('')}</span>

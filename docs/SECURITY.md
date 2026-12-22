@@ -6,14 +6,14 @@ security goals are proportionate to that, but done properly:
 1. Nobody outside the family can sign up, read games or change results.
 2. Family members cannot change ratings by themselves: results need the opponent's confirmation.
 3. A stolen session expires quickly and can be detected; a leaked database does not reveal passwords.
-4. The service cannot be turned against others: no open redirects, no fetching arbitrary URLs, no XSS.
+4. The service cannot be turned against others: no open redirects (the browser's own URL parser decides whether a target after login is on this site), no fetching arbitrary URLs, no XSS.
 
 ## Threat model
 
 | Threat | Mitigation |
 |--------|------------|
 | Strangers registering | No open sign-up; registration needs an invite code (limited uses, expiry, revocable) |
-| Guessing passwords | BCrypt (cost 12); per-username and per-address login limits; identical timing for unknown users |
+| Guessing passwords | BCrypt (cost 12); per-username and per-address login limits, and the same limit on the current password when changing it; identical timing for unknown users |
 | Guessing invite codes | Generated codes carry 80 bits of randomness; 10 attempts a minute per address |
 | Stolen access token | 15-minute lifetime, memory only (never in `localStorage`); revoked by password change or reset (`token_version`) |
 | Stolen refresh token | HttpOnly, Secure, SameSite cookie scoped to `/api/auth`; rotated on every use; reuse after the successor was used revokes the whole family; hashed at rest |
@@ -23,7 +23,7 @@ security goals are proportionate to that, but done properly:
 | Cross-site scripting | React escapes all output; free text is stripped of markup on input; strict CSP with no inline scripts |
 | Clickjacking | `frame-ancestors 'none'` and `X-Frame-Options: DENY` |
 | Server-side request forgery via import | The importer never requests a user-supplied URL. It parses a game id from Lichess/Chess.com links and builds the request URL itself; 5 s connect / 10 s read timeouts; 5 MB response cap |
-| Resource exhaustion | Request size limits on every text field; PGN ≤ 200 000 characters; paging ≤ 100; rate limits on game submission |
+| Resource exhaustion | Request bodies over 1 MB are refused before they are read (`CHESS-GEN-006`); size limits on every text field; PGN ≤ 200 000 characters; paging ≤ 100; rate limits on game submission |
 | Leaked errors | Problem responses carry a code and a Norwegian message only. Stack traces stay in the server log, linked by trace id |
 | Leaked database | Passwords are BCrypt hashes; refresh and reset tokens are stored as SHA-256 hashes |
 | An admin abusing their power | Out of scope to prevent, but admin actions are audited (see below) |
@@ -68,8 +68,9 @@ the session is restored through the refresh cookie.
   continues. Only one token per family is ever live, so a thief who does this is found out when the
   owner's browser next refreshes: at most 15 minutes later while the app is in use, otherwise the next
   time it is opened.
-- **Logout** revokes the current token. A password change, or a reset by an admin, revokes all of the
-  user's tokens.
+- **Logout** revokes the login's whole family, because the browser may hold the token before the newest
+  one. Other devices stay signed in. A password change, or a reset by an admin, revokes all of the user's
+  tokens and closes their open live-update sockets.
 
 **The cookie**:
 - `sjakkportal_refresh` is `HttpOnly; Secure; SameSite=Lax; Path=/api/auth` and lasts 30 days.
@@ -98,7 +99,7 @@ Issuing a new reset invalidates any earlier unused link for that user.
 
 **Disabling an account** (a lost phone, someone who should no longer have access): an admin presses
 **Deaktiver**. Login is refused from then on, every access token stops working at once (`token_version`),
-and every refresh token is revoked. The account's games and ratings stay. Only someone who types the
+every refresh token is revoked, and open live-update sockets are closed. The account's games and ratings stay. Only someone who types the
 correct password is told the account is disabled; anyone else sees an ordinary wrong-password error.
 Admins cannot disable themselves. **Aktiver** lets the account back in.
 
@@ -171,7 +172,7 @@ worker-src 'self';                        # the engine worker
 style-src 'self' 'unsafe-inline';         # the board library positions pieces with inline styles
 img-src 'self' data:;
 font-src 'self';                          # fonts are bundled, no third-party font CDN
-connect-src 'self' wss://*.onrender.com;  # API via the same origin, WebSocket to Render
+connect-src 'self' wss://sjakkportal-api.onrender.com;  # API via the same origin, WebSocket to Render
 object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'
 ```
 
@@ -244,14 +245,14 @@ No secrets are in the repository or in the frontend bundle. `VITE_*` values are 
   Framework 6.2 fixes are sold as commercial support. As of December 2026 those fixes concern features this
   app doesn't use (JSP, FreeMarker, XSLT, WebFlux, SpEL compilation). Two libraries with relevant fixes are
   pinned to newer versions in `backend/build.gradle`: the PostgreSQL driver (42.7.15; the channel-binding
-  downgrade CVE-2026-54291 matters because the Neon URLs require channel binding) and Tomcat (10.1.62).
+  downgrade CVE-2026-54291 matters because the Neon URLs require channel binding) and Tomcat (10.1.63).
   Moving to Spring Boot 4 is the lasting fix.
 
 ## Dependency checks
 
 Before a release: `npm audit` in `frontend/` and the repository root, and a look at the security pages
 for Spring, Tomcat and the PostgreSQL driver for anything newer than the versions in `build.gradle`.
-On 2 December 2026, `npm audit` reported no known vulnerabilities.
+On 22 December 2026, `npm audit` reported no known vulnerabilities in `frontend/`.
 
 ## How this is tested
 
@@ -264,6 +265,8 @@ tests live in `backend/src/test/java/no/sjakkportal/audit/`; they were written f
 | `AccessControlMatrixTest` | Every endpoint with no token, a forged or malformed token, and a player's token on admin endpoints. Also fails if an endpoint exists that is not documented, or is documented but missing |
 | `SecurityAuditTest` | Token tampering (`alg: none`, edited payload, wrong key, expiry), session revocation, refresh-token reuse, cookie flags, CSRF via foreign origins, mass assignment, enumeration, password policy, reset links, invites, markup in free text, oversized and malformed input, data exposure, actuator, CORS, rate limits |
 | `WebSocketSecurityAuditTest` | Connecting without or with a forged token, foreign-origin handshakes, and clients trying to publish fake updates to other viewers |
+| `WebSocketAccessTest` | Listening without signing in, and staying connected after the account is disabled or its password changed |
+| `ChristmasReviewTest` | Gaps found on 22 December 2026: logout with a replaced token, guessing the current password, username probing without an invite, oversized bodies |
 | `IntegrityAuditTest` | Who may register, confirm, reject and move; ratings applied exactly once (also under concurrency); unrated games; tournament and arena rules; analysis tampering |
 | `ImportAndParameterAuditTest` | Import links crafted to reach other hosts (cloud metadata, look-alike domains, `file:`), non-JSON bodies, bad query parameters |
 | `AccountDisablingTest` | Disabling and enabling accounts |
