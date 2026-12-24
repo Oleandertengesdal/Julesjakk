@@ -32,8 +32,13 @@ describe('questions', () => {
     await userEvent.keyboard('{Escape}');
     expect(answer).toHaveBeenCalledWith(false);
     answer = ask(question);
-    await userEvent.click(container.querySelector('.veil')!);
+    const veil = container.querySelector('.veil')!;
+    await userEvent.click(veil);
+    expect(answer).not.toHaveBeenCalled();   // the second tap of a double tap on the button that asked
+    vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 1000);
+    await userEvent.click(veil);
     expect(answer).toHaveBeenCalledWith(false);
+    vi.restoreAllMocks();
   });
 
   it('keeps Tab inside', async () => {

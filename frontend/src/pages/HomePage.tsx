@@ -2,20 +2,21 @@ import { useState } from 'react';
 import { Link } from 'react-router';
 import { Board, Table } from '../components/Board';
 import { GameList } from '../components/GameList';
+import { NextGame, NextGameRow } from '../components/NextGame';
 import { PendingGames } from '../components/PendingGames';
 import { Poster } from '../components/Poster';
 import { Delta, Empty, ErrorNotice, LinkButton, LiveDot, Loading, MoreLink, PlayerBadge, PlayerStack, SectionTitle, Tabs } from '../components/ui';
 import { useAuth } from '../lib/auth';
 import { START_FEN } from '../lib/chess';
 import { CATEGORY_LABEL, FORMAT_LABEL, resultMark } from '../lib/format';
-import { useResync } from '../lib/live';
+import { ANY_GAME, useResync, useTopic } from '../lib/live';
 import { openingTitle } from '../lib/openings';
 import { greeting } from '../lib/players';
 import type { Category, Game, GameListItem, LeaderboardRow, PlayerRef, TournamentSummary } from '../lib/types';
 import { useApi } from '../lib/useApi';
 import { useTv } from '../lib/useTv';
 
-function Welcome({ waiting }: { waiting: number }) {
+function Welcome({ waiting, next }: { waiting: number; next: number }) {
   const { user } = useAuth();
   return (
     <section>
@@ -23,7 +24,7 @@ function Welcome({ waiting }: { waiting: number }) {
       <p className="mt-3 text-lg text-sage">
         {waiting > 0
           ? `${waiting === 1 ? 'Ett resultat' : `${waiting} resultater`} venter på at du bekrefter.`
-          : 'Brettet står klart. Hvem tar du i dag?'}
+          : next > 0 ? 'Du har et parti å spille.' : 'Brettet står klart. Hvem tar du i dag?'}
       </p>
     </section>
   );
@@ -128,21 +129,38 @@ function TopFive({ me }: { me?: number }) {
 export function HomePage() {
   const { user } = useAuth();
   const pending = useApi<Game[]>('/api/games/pending');
+  const next = useApi<Game[]>('/api/games/next');
   const recent = useApi<GameListItem[]>('/api/games?limit=6');
   const tournaments = useApi<TournamentSummary[]>('/api/tournaments');
   const open = tournaments.data?.filter((t) => t.status === 'ACTIVE' || t.status === 'DRAFT') ?? [];
   const waiting = pending.data?.length ?? 0;
-  useResync(() => { void pending.reload(); void recent.reload(); });
+  const mine = next.data ?? [];
+  const reload = () => { void pending.reload(); void next.reload(); void recent.reload(); };
+  useResync(reload);
+  // Somebody registered, confirmed or started a game: what waits for me may have changed.
+  useTopic(ANY_GAME, reload);
 
   return (
     <div className="flex flex-col gap-12">
-      <Welcome waiting={waiting} />
+      <Welcome waiting={waiting} next={mine.length} />
 
       {pending.data && pending.data.length > 0 && (
         <section aria-labelledby="venter" className="panel -mt-4 p-5 shadow-[inset_0_0_0_2.5px_var(--color-brass)] sm:p-6">
           <h2 id="venter" className="text-2xl">Venter på deg</h2>
           <p className="mb-4 mt-1 text-sage">Motstanderen har registrert dette. Det teller først når du har bekreftet.</p>
-          <PendingGames games={pending.data} onChange={() => { void pending.reload(); void recent.reload(); }} />
+          <PendingGames games={pending.data} onChange={reload} />
+        </section>
+      )}
+
+      {user && mine.length > 0 && (
+        <section aria-labelledby="din-tur" className="-mt-4 flex flex-col gap-4">
+          <h2 id="din-tur" className="sr-only">Dine partier nå</h2>
+          <NextGame key={mine[0].id} game={mine[0]} me={user.id} context={mine[0].tournament?.name} onChange={reload} />
+          {mine.length > 1 && (
+            <ul className="grid gap-3 sm:grid-cols-2">
+              {mine.slice(1).map((game) => <li key={game.id}><NextGameRow game={game} me={user.id} context={game.tournament?.name} /></li>)}
+            </ul>
+          )}
         </section>
       )}
 

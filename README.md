@@ -24,8 +24,9 @@ The interface is in Norwegian (bokmål); code and documentation are in English.
   - Each player sees what they stand to win, draw or lose before a game.
   - An admin can correct a confirmed result or annul a game, with a reason. Ratings are recomputed as
     if the right result had been registered from the start ([how](docs/ARCHITECTURE.md#result-corrections)).
+  - The front page and the tournament page show *your* next game first, with the clock, the board and the result one tap away.
 - **Chess clock**: a phone at the board becomes the clock. Its time counts down live on the game page
-  and the TV, and when a flag falls it offers to register the loss on time ([how](docs/ARCHITECTURE.md#chess-clock)).
+  and the TV. A press by mistake can be taken back, "Ferdig" registers who won, and when a flag falls it offers to register the loss on time ([how](docs/ARCHITECTURE.md#chess-clock)).
 - **Analysis**:
   - Stockfish 19 (WebAssembly) runs in a Web Worker on the viewer's device.
   - The analysis gives each player's accuracy (computed exactly as on Lichess) and an estimated playing
@@ -70,13 +71,13 @@ The screenshots show a seeded family with three months of games. The interface t
 | ![Home page with the live game, results waiting for confirmation and leaderboards](docs/images/home.png) | ![A finished game with Stockfish analysis: accuracy, move grades, turning points and the evaluation graph](docs/images/game-analysis.png) |
 | **Home.** The live game, results waiting for you, recent games and leaderboards per category | **Analysis.** Stockfish in the browser: accuracy per player, a grade for every move and the evaluation graph |
 | ![Registering a game: players, result, time control and category](docs/images/register-game.png) | ![A game being entered move by move](docs/images/live-game.png) |
-| **Register a game.** Result only, a pasted PGN, or the moves entered as you play. The time control decides the rating category | **Live game.** Moves are checked on the server and sent to every viewer at once. Below the board: the head-to-head record |
+| **Register a game.** Tap the opponent's face, then start the clock or say who won. The time control decides the rating category; comment, ending and moves (PGN) are under "Flere valg" | **Live game.** Moves are checked on the server and sent to every viewer at once. Below the board: the head-to-head record |
 | ![Player profile with ratings per category, rating history, results and badges](docs/images/player-profile.png) | ![Swiss tournament standings with tie-breaks and rounds](docs/images/tournament-swiss.png) |
 | **Profile.** A rating for each category, rating history, streaks, nemesis, accuracy and badges | **Swiss tournament.** Standings with head-to-head, Buchholz and Sonneborn-Berger tie-breaks; rounds pair themselves |
 | ![Knockout bracket with a drawn match going to a blitz playoff](docs/images/tournament-knockout.png) | ![Admin page listing every result that waits for confirmation](docs/images/admin-pending.png) |
 | **Knockout.** The bracket fills in as results are confirmed. A drawn match here goes to a blitz playoff | **Admin.** Every unconfirmed result in one place, plus invites, passwords and players without a login |
 | ![The phone as a chess clock: two halves, the top one turned for the opponent](docs/images/chess-clock.png) | ![A corrected result with the admin's reason, and the panel for correcting or annulling](docs/images/result-correction.png) |
-| **Chess clock.** The phone at the board runs the clock; each press shows on the game page and the TV at once | **Correcting a result.** The admin gives a reason, everyone sees it, and the ratings are recomputed from the first game |
+| **Chess clock.** The phone at the board runs the clock, and registers the result when the game is over; each press shows on the game page and the TV at once | **Correcting a result.** The admin gives a reason, everyone sees it, and the ratings are recomputed from the first game |
 | ![Leaderboard: a podium for the top three, the full table with form and 30-day change, and family records](docs/images/leaderboard.png) | ![Openings the family plays, each with its starting position, first moves and how it goes for White and Black](docs/images/openings.png) |
 | **Leaderboard.** A podium, the table with form and the rating change over 30 days, and family records | **Openings.** Every opening the family has played, with its first moves and results; each opens a page of its own |
 
@@ -85,9 +86,9 @@ tournament standings along the bottom.
 
 ![TV mode: a large board, players, move number and the tournament ticker](docs/images/tv-mode.png)
 
-**On the phone**, where most results are registered: home, registering a draw, and following a live game.
+**On the phone**, where most games are started and registered: my next game, a new game, and a game in progress.
 
-![Three phone screens: home, registering a game, and a live game](docs/images/phone.png)
+![Three phone screens: the front page with my next game, a new game, and a live game](docs/images/phone.png)
 
 ## Architecture
 

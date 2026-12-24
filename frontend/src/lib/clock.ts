@@ -7,8 +7,9 @@
  * hand the running player free time; and a wall-clock state can be saved and picked up again after
  * the page is reloaded.
  *
- * Rules: Black starts White's clock (or the start button does). Pressing ends your own turn: the
- * time you used is taken off, the increment is added (Fischer), and the opponent's clock starts.
+ * Rules: the first press, whoever makes it, starts White's clock, since White always moves first. Pressing
+ * then ends your own turn: the time you used is taken off, the increment is added (Fischer), and the
+ * opponent's clock starts. During a pause a press from either side carries on where the clock stopped.
  * A clock that reaches zero flags that player and stops.
  */
 export type Side = 'WHITE' | 'BLACK';
@@ -72,10 +73,11 @@ export function start(state: ClockState, now: number): ClockState {
   return { ...state, running: 'WHITE', since: now, started: true, sequence: state.sequence + 1 };
 }
 
-/** The player on `side` presses their button, ending their turn. */
+/** The player on `side` presses their half. Returns the same state when the press means nothing: it is not their turn. */
 export function press(state: ClockState, side: Side, now: number): ClockState {
   if (state.flagged) return state;
-  if (!state.started) return side === 'BLACK' ? start(state, now) : state;
+  if (!state.started) return start(state, now);
+  if (state.paused) return resume(state, now);
   if (needsSide(state)) {
     // Nobody knows whose turn it is: the player who presses has just moved, so the other clock starts.
     return { ...state, running: other(side), since: now, sequence: state.sequence + 1 };
@@ -95,6 +97,14 @@ export function pause(state: ClockState, now: number): ClockState {
 export function resume(state: ClockState, now: number): ClockState {
   if (state.running || !state.paused || state.flagged) return state;
   return { ...state, running: state.paused, paused: null, since: now, sequence: state.sequence + 1 };
+}
+
+/**
+ * Undoes the last press, made by mistake: the clock is as if it had never happened, so the time since
+ * then has run for the player who pressed. `before` is the state just before that press.
+ */
+export function takeBack(before: ClockState, current: ClockState): ClockState {
+  return { ...before, sequence: current.sequence + 1 };
 }
 
 /**

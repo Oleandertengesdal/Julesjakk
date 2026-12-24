@@ -8,6 +8,9 @@ import { api } from './api';
  */
 type Listener = (body: unknown) => void;
 
+/** A short notice whenever any game starts, ends or is confirmed. No game has id 0; older servers simply never send it. */
+export const ANY_GAME = '/topic/games/0';
+
 /** How often an open page fetches its state while the socket is down. */
 export const POLL_MS = 15_000;
 

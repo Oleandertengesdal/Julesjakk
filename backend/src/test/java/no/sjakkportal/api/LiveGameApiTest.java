@@ -237,6 +237,25 @@ class LiveGameApiTest extends ApiIntegrationTest {
     }
 
     @Test
+    void aGameWhereOnlyTheClockWasUsedCanEndInCheckmate() throws Exception {
+        // No moves were entered, so there is no position to hold the claim against: the players say how it ended.
+        long mate = startLive();
+        assertThat(finish(kariToken, mate, "WHITE_WIN", "CHECKMATE").getResponse().getStatus()).isEqualTo(200);
+        assertThat(jdbc.queryForObject("SELECT termination FROM game WHERE id = ?", String.class, mate)).isEqualTo("CHECKMATE");
+        long stalemate = startLive();
+        assertThat(finish(kariToken, stalemate, "DRAW", "STALEMATE").getResponse().getStatus()).isEqualTo(200);
+    }
+
+    @Test
+    void aDrawIsNeverCheckmateAndAWinIsNeverStalemate() throws Exception {
+        long game = startLive();
+        assertThat(body(finish(kariToken, game, "DRAW", "CHECKMATE")).get("code").asText()).isEqualTo(ErrorCode.PGN_RESULT_MISMATCH.code());
+        assertThat(body(finish(kariToken, game, "WHITE_WIN", "STALEMATE")).get("code").asText()).isEqualTo(ErrorCode.PGN_RESULT_MISMATCH.code());
+        assertThat(body(finish(kariToken, game, "BLACK_WIN", "INSUFFICIENT_MATERIAL")).get("code").asText()).isEqualTo(ErrorCode.PGN_RESULT_MISMATCH.code());
+        assertThat(jdbc.queryForObject("SELECT status FROM game WHERE id = ?", String.class, game)).isEqualTo("LIVE");
+    }
+
+    @Test
     void abortedGameHasNoResultAndNoRatingChange() throws Exception {
         long game = startLive();
         move(kariToken, game, "e4", 0);

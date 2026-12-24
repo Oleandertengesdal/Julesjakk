@@ -85,16 +85,17 @@ curl -s -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
 |--------|------|------|-------------------|-------|
 | GET | `/api/games?limit=&before=` | Player | | All games, newest first |
 | POST | `/api/games` | Player (one of the players) or Admin | `whiteId`, `blackId`, `result`, optional `pgn` (≤ 200 000), `termination`, `playedAt`, `rated`, `comment`, `category`, `timeControl` | PENDING when a player registers, FINISHED when an admin does. Optional `Idempotency-Key` header (UUID). Rate-limited per user |
-| GET | `/api/games/{id}` | Player | | Full game with moves, players, rating changes |
+| GET | `/api/games/{id}` | Player | | Full game with moves, players, rating changes, and `tournament` (`id`, `name`) for a tournament game |
 | GET | `/api/games/{id}/preview` | Player | | What each player stands to win, draw or lose |
 | GET | `/api/games/pending` | Player | | Games waiting for *my* confirmation |
+| GET | `/api/games/next` | Player | | The games *I* should sit down to now, at most six: the ones in progress first, then my first unplayed game in each tournament that is on |
 | POST | `/api/games/{id}/confirm` | Opponent or Admin | | PENDING → FINISHED; ratings move |
 | POST | `/api/games/{id}/reject` | Participant | `reason` (optional) | PENDING → REJECTED. The reporter can use it to withdraw. A tournament game goes back to SCHEDULED instead, with its moves and clock removed |
 | POST | `/api/games/live` | Player (one of the players) or Admin | `whiteId`, `blackId`, `rated`, `category`, `timeControl` | Starts move-by-move entry (LIVE) |
 | POST | `/api/games/{id}/moves` | Participant | `move` (SAN `Nf3` or UCI `g1f3`), `expectedPly` | Validated server-side; mate or stalemate ends the game |
 | POST | `/api/games/{id}/rematch` | Participant | – | "Omkamp": starts a live game between the same two with the colours swapped and the same time control and rating choice. 201 with the new game, or 200 with the ongoing one when they already play each other again (both may press). The game must be FINISHED or PENDING and not a tournament game, otherwise `CHESS-GAME-003` |
 | POST | `/api/games/{id}/moves/undo` | Participant | `expectedPly` (the current ply count) | Takes back the last move of a LIVE game that was entered by mistake. Returns the game. `CHESS-GAME-003` when there is no move to take back, `CHESS-GAME-005` when the board has moved on |
-| POST | `/api/games/{id}/finish` | Participant | `result`, `termination` | LIVE → PENDING (player) or FINISHED (admin). A `TIMEOUT` win for a side that has only its king left is recorded as a draw (FIDE 6.9) |
+| POST | `/api/games/{id}/finish` | Participant | `result`, `termination` | LIVE → PENDING (player) or FINISHED (admin). `CHECKMATE`, `STALEMATE` and `INSUFFICIENT_MATERIAL` must match the position when moves were entered; for a game with only the clock the players' word counts. A `TIMEOUT` win for a side that has only its king left is recorded as a draw (FIDE 6.9) |
 | PUT | `/api/games/{id}/clock` | Participant | `whiteMs`, `blackMs` (0–86 400 000), `running` (`WHITE`, `BLACK` or null), `sequence`, optional `paused` (whose clock was running when it was paused; only with `running` null) | The phone running the chess clock reports its state on every press. LIVE games with a time control only (`CHESS-GAME-003`, `CHESS-GAME-009`). A sequence not newer than the stored one is refused (`CHESS-GAME-005`). Returns the clock; viewers get it in the game view |
 | POST | `/api/games/{id}/abort` | Participant | | LIVE → ABORTED, unrated. A started tournament game is not aborted but starts over: back to SCHEDULED with its moves and clock removed |
 | POST | `/api/games/{id}/start` | Participant | | SCHEDULED tournament game → LIVE |
@@ -154,6 +155,7 @@ CONNECT frame header: `Authorization: Bearer <token>`. The handshake is accepted
 | Topic | Payload | Sent when |
 |-------|---------|-----------|
 | `/topic/games/{id}` | The full game view (same as `GET /api/games/{id}`) | Any change to that game: move, clock press, finish, confirmation, rejection, abort, featuring, correction |
+| `/topic/games/0` | `{type: "changed", gameId, status}` | Any game starts, ends, is confirmed or rejected. Not for moves or clock presses. Open pages use it to fetch what is waiting for their own user |
 | `/topic/tv` | The TV view (same as `GET /api/tv`) | The game TV should show changes, or that game changes |
 | `/topic/tournaments/{id}` | The tournament view | Results, new rounds, bracket progress, and any change to one of its games (started, reported, rejected, restarted) |
 

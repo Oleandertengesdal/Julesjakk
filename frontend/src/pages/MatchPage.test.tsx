@@ -28,6 +28,7 @@ async function open(game: Game, { user = kariUser, get = [] as Routes, post = []
   const api = mockApi({ get: routes(game, get), post, put });
   const view = renderPage(<MatchPage />, { url: '/matches/17', route: '/matches/:id', user });
   await screen.findByRole('heading', { level: 1 });
+  await act(async () => {}); // the page has settled, effects and all, before anybody touches it
   return { ...view, api };
 }
 
@@ -289,9 +290,10 @@ describe('a live game', () => {
       ['/api/games/17/finish', makeGame({ status: 'PENDING', result: 'DRAW', termination: 'AGREEMENT' })],
       ['/api/games/17/abort', live({ status: 'ABORTED' })],
     ] });
+    await user.click(screen.getByRole('button', { name: 'Ferdig: registrer resultatet' }));
     await user.click(screen.getByLabelText('Remis'));
-    await user.selectOptions(screen.getByLabelText('Hvordan'), 'enighet');
-    await user.click(screen.getByRole('button', { name: 'Registrer resultat' }));
+    await user.click(screen.getByLabelText('Enighet'));
+    await user.click(screen.getByRole('button', { name: 'Registrer resultatet' }));
     expect(api.post).toHaveBeenCalledWith('/api/games/17/finish', { result: 'DRAW', termination: 'AGREEMENT' });
     expect(await screen.findByText('Venter på bekreftelse')).toBeInTheDocument();
   });
@@ -365,7 +367,7 @@ describe('a live game', () => {
   it('is read-only for outsiders', async () => {
     await open(live(), { user: makeUser(per) });
     expect(board('live-17')).toHaveAttribute('data-draggable', 'no');
-    expect(screen.queryByRole('heading', { name: 'Avslutt partiet' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Ferdig/ })).toBeNull();
     expect(screen.queryByRole('link', { name: 'Åpne sjakkur' })).toBeNull();
   });
 });
@@ -375,12 +377,56 @@ describe('a tournament game not yet played', () => {
     blackRatingDelta: undefined, tournamentPairingId: 11, stage: 'PLAYOFF' });
 
   it('can be started or have its result reported by the players', async () => {
-    const { user, api } = await open(scheduled(), { post: [['/api/games/17/report', makeGame({ status: 'PENDING' })]] });
+    const { user, api } = await open({ ...scheduled(), timeControl: undefined }, { post: [['/api/games/17/report', makeGame({ status: 'PENDING' })]] });
     expect(screen.getByText('Omspill (lyn)')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Start partiet' })).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Ferdig spilt' }));
     await user.click(screen.getByLabelText('Remis'));
     await user.click(screen.getByRole('button', { name: 'Registrer resultatet' }));
     expect(api.post).toHaveBeenCalledWith('/api/games/17/report', { result: 'DRAW' });
+    expect(await screen.findByText('Venter på bekreftelse')).toBeInTheDocument();
+  });
+
+  it('goes straight to the clock when it has a time, also when the opponent pressed start first', async () => {
+    const timed = { ...scheduled(), timeControl: '15+10' };
+    const { user, api, unmount } = await open(timed, { post: [['/api/games/17/start', { ...timed, status: 'LIVE' }]] });
+    await user.click(screen.getByRole('button', { name: 'Start med sjakkur' }));
+    expect(api.post).toHaveBeenCalledWith('/api/games/17/start', {});
+    expect(await screen.findByText('Side: /matches/17/klokke')).toBeInTheDocument();
+    unmount();
+    forgetAnswers();
+
+    let started = false;
+    mockApi({ get: [['/api/games/17', () => (started ? { ...timed, status: 'LIVE' } : timed)], ['/api/games/17/preview', makeMatchup()]],
+      post: [['/api/games/17/start', () => { started = true; return new ApiError(409, 'CHESS-GAME-003', 'Partiet er i gang.', null); }]] });
+    const again = renderPage(<MatchPage />, { url: '/matches/17', route: '/matches/:id' });
+    await again.user.click(await screen.findByRole('button', { name: 'Start med sjakkur' }));
+    expect(await screen.findByText('Side: /matches/17/klokke')).toBeInTheDocument();
+  });
+
+  it('says why it could not start, and keeps Tab inside the result sheet', async () => {
+    const { user } = await open(scheduled(), { post: [['/api/games/17/start', new ApiError(403, 'CHESS-GAME-002', 'Bare spillerne kan starte.', null)]] });
+    await user.click(screen.getByRole('button', { name: 'Til brettet' }));
+    expect(await screen.findByText('Bare spillerne kan starte.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Ferdig spilt' }));
+    const sheet = screen.getByRole('dialog', { name: 'Hvem vant?' });
+    expect(sheet).toHaveFocus();
+    await user.tab({ shift: true });
+    expect(screen.getByRole('button', { name: 'Avbryt' })).toHaveFocus();
+    await user.tab();
+    expect(sheet).toContainElement(document.activeElement as HTMLElement);
+    await user.click(screen.getByRole('button', { name: 'Avbryt' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('leads back to the tournament, before and after', async () => {
+    const tournament = { id: 5, name: 'Julecupen' };
+    const { unmount } = await open({ ...scheduled(), tournament });
+    expect(screen.getByRole('link', { name: 'Julecupen' })).toHaveAttribute('href', '/tournaments/5');
+    unmount();
+    forgetAnswers();
+    await open(finished({ tournamentPairingId: 11, tournament }));
+    expect(screen.getByRole('link', { name: 'Tilbake til Julecupen' })).toHaveAttribute('href', '/tournaments/5');
   });
 
   it('is only shown to others', async () => {
@@ -455,19 +501,33 @@ describe('live entry at the board', () => {
     expect(board('live-17')).toHaveAttribute('data-orientation', 'white');
   });
 
-  it('only offers endings that fit the result, and a draw defaults to agreement', async () => {
-    const { user } = await open(live());
-    expect(screen.queryByLabelText('Hvordan')).toBeNull(); // first who won, then how
-    const how = () => screen.getByLabelText('Hvordan') as HTMLSelectElement;
-    const offered = () => Array.from(how().options).map((o) => o.value);
+  it('only offers endings that fit the result, and leaves checkmate to the board when there are moves', async () => {
+    const { user } = await open(afterE4());
+    await user.click(screen.getByRole('button', { name: /^Ferdig/ }));
+    const offered = () => within(screen.getByRole('group', { name: /Hvordan/ })).getAllByRole('checkbox').map((o) => o.parentElement!.textContent);
     await user.click(screen.getByLabelText('Remis'));
-    expect(how().value).toBe('AGREEMENT');
-    expect(offered()).not.toContain('RESIGNATION');
-    expect(offered()).toContain('THREEFOLD_REPETITION');
+    expect(offered()).toEqual(['Enighet', 'Trekkgjentakelse', '50 trekk', 'Tid']);
     await user.click(screen.getByLabelText('Hvit vant'));
-    expect(how().value).toBe('RESIGNATION');
-    expect(offered()).not.toContain('AGREEMENT');
-    expect(offered()).toContain('TIMEOUT');
+    expect(offered()).toEqual(['Ga opp', 'På tid']);
+  });
+
+  it('can be backed out of with Escape or the button, and says why a result was refused', async () => {
+    const { user, api } = await open(live(), { post: [['/api/games/17/finish', new ApiError(409, 'CHESS-GAME-003', 'Partiet er allerede ferdig.', null)]] });
+    const ferdig = () => screen.getByRole('button', { name: /^Ferdig/ });
+    await user.click(ferdig());
+    expect(screen.getByRole('button', { name: 'Registrer resultatet' })).toBeDisabled();
+    await user.keyboard('{Escape}');
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(ferdig()).toHaveFocus();
+    await user.click(ferdig());
+    await user.click(screen.getByLabelText('Svart vant'));
+    await user.click(screen.getByLabelText('Ga opp'));
+    await user.click(screen.getByLabelText('Ga opp'));   // tapped again: not said how
+    await user.click(screen.getByRole('button', { name: 'Registrer resultatet' }));
+    expect(api.post).toHaveBeenCalledWith('/api/games/17/finish', { result: 'BLACK_WIN' });
+    expect(await screen.findByText('Partiet er allerede ferdig.')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Spill videre' }));
+    expect(screen.queryByRole('dialog')).toBeNull();
   });
 
   it('starts a tournament game over instead of aborting it', async () => {

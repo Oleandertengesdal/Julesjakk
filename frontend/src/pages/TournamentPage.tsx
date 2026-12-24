@@ -1,20 +1,25 @@
+import { Flag } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { Link, useParams } from 'react-router';
 import { Confetti } from '../components/Confetti';
 import { ProblemScreen } from '../components/ErrorScreens';
-import { PlayerPicker } from '../components/PlayerPicker';
+import { Faces } from '../components/Faces';
+import { NextGame } from '../components/NextGame';
 import { Podium } from '../components/Podium';
 import { Poster } from '../components/Poster';
 import { ResultPicker } from '../components/ResultPicker';
+import { ResultSheet } from '../components/ResultSheet';
+import { Seats } from '../components/Seats';
 import { ArenaTable, Bracket, Crosstable, PairingCard, PointsTable, Rounds, roundTitle } from '../components/tournament/tables';
-import { Button, ErrorNotice, LinkButton, LiveDot, Loading, PlayerBadge, PlayerStack, SectionTitle } from '../components/ui';
+import { Button, ErrorNotice, LiveDot, Loading, PlayerBadge, PlayerStack, SectionTitle } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { confirmDialog, toast } from '../lib/dialogs';
 import { CATEGORY_LABEL, DRAW_RESOLUTION_LABEL, formatDateTime, FORMAT_LABEL, scoreText, TOURNAMENT_STATUS_LABEL } from '../lib/format';
 import { useResync, useTopic } from '../lib/live';
+import { planText } from '../lib/tournamentPlan';
 import { useApi } from '../lib/useApi';
-import type { GameResult, Pairing, PlayerRef, Tournament, User } from '../lib/types';
+import type { GameResult, Pairing, PlayerRef, Tournament, TournamentGame, User } from '../lib/types';
 
 type Act = (path: string, body?: object, done?: string) => Promise<void>;
 
@@ -50,13 +55,13 @@ export default function TournamentPage() {
       <Hero tournament={t} user={user} isAdmin={isAdmin} act={act} />
       <div className="-mt-4 empty:hidden"><ErrorNotice error={actionError} /></div>
       {t.status === 'DRAFT' ? (
-        <SignUp tournament={t} isAdmin={isAdmin} onChange={setData} />
+        <SignUp tournament={t} isAdmin={isAdmin} onChange={setData} onStart={() => act('start', {}, 'Turneringen er i gang!')} />
       ) : (
         <>
-          {t.status === 'ACTIVE' && <YourGame tournament={t} user={user} />}
+          {t.status === 'ACTIVE' && <YourGame tournament={t} user={user} onChange={() => void reload()} />}
           {t.status === 'FINISHED' && t.champion && <Winners tournament={t} champion={t.champion} />}
           {arena && t.status === 'ACTIVE' && !withdrew(t, user.id) && <ArenaGame tournament={t} />}
-          {t.status === 'ACTIVE' && !arena && <CurrentRound tournament={t} />}
+          {t.status === 'ACTIVE' && !arena && <CurrentRound tournament={t} user={user} isAdmin={isAdmin} onChange={() => void reload()} />}
           {knockout && t.bracket && <Bracket matches={t.bracket} />}
           {arena ? <ArenaTable standings={t.standings} me={user.id} /> : !knockout && <PointsTable standings={t.standings} me={user.id} />}
           {(t.format === 'ROUND_ROBIN' || t.format === 'DOUBLE_ROUND_ROBIN') && t.participants.length > 2 && <Crosstable tournament={t} />}
@@ -99,7 +104,7 @@ function Hero({ tournament: t, user, isAdmin, act }: { tournament: Tournament; u
           <span>{CATEGORY_LABEL[t.category]}{t.timeControl ? ` ${t.timeControl}` : ''}</span>
           {!t.rated && <span>Uratet</span>}
         </p>
-        <h1 className="mt-4 text-5xl sm:text-7xl">{t.name}</h1>
+        <h1 className={`mt-4 ${t.name.length > 16 ? 'text-4xl sm:text-6xl' : 'text-5xl sm:text-7xl'}`}>{t.name}</h1>
         {t.description && <p className="mt-3 max-w-xl text-lg opacity-90">{t.description}</p>}
         {t.participants.length > 0 && <div className="mt-5"><PlayerStack players={t.participants.map((p) => p.user)} max={12} /></div>}
         {t.totalRounds !== null && t.status !== 'DRAFT' && <RoundTrack current={t.status === 'FINISHED' ? t.totalRounds + 1 : t.currentRound} total={t.totalRounds} />}
@@ -108,7 +113,6 @@ function Hero({ tournament: t, user, isAdmin, act }: { tournament: Tournament; u
       </header>
       <div className="mt-6 flex flex-wrap gap-3 empty:hidden">
         {t.status === 'DRAFT' && !joined && <Button variant="primary" size="lg" onClick={() => act('join', {}, 'Du er med!')}>Meld meg på</Button>}
-        {isAdmin && t.status === 'DRAFT' && <Button variant={joined ? 'primary' : 'secondary'} size="lg" disabled={t.participants.length < 2} onClick={() => act('start')}>Start turneringen</Button>}
         {t.status === 'DRAFT' && joined && <OnPoster onClick={() => act('leave')}>Meld meg av</OnPoster>}
         {isAdmin && t.status === 'ACTIVE' && t.format === 'ARENA' && <Button variant="primary" onClick={() => act('finish')}>Avslutt arenaen</Button>}
         {playing && (
@@ -161,40 +165,42 @@ function RoundTrack({ current, total }: { current: number; total: number }) {
 const involves = (p: Pairing, userId: number) => p.white?.id === userId || p.black?.id === userId;
 
 /** The game you should be sitting down to, before anything else. */
-function YourGame({ tournament: t, user }: { tournament: Tournament; user: User }) {
-  const mine = t.rounds.flatMap((r) => r.pairings).filter((p) => involves(p, user.id) && p.currentGame && !p.walkover)
-    .find((p) => ['SCHEDULED', 'LIVE', 'PENDING'].includes(p.currentGame!.status));
-  const game = mine?.currentGame;
+function YourGame({ tournament: t, user, onChange }: { tournament: Tournament; user: User; onChange: () => void }) {
+  const mine = t.rounds.flatMap((r) => r.pairings).filter((p) => involves(p, user.id) && p.currentGame && !p.walkover);
+  const waiting = (p: Pairing) => p.currentGame!.status === 'PENDING' && p.currentGame!.registeredBy?.id === user.id;
+  const open = mine.filter((p) => ['SCHEDULED', 'LIVE', 'PENDING'].includes(p.currentGame!.status));
+  // A result that waits for somebody else is no reason to hide the game I can play now.
+  const game = (open.find((p) => !waiting(p)) ?? open[0])?.currentGame;
   if (!game) return null;
-  const white = game.white.id === user.id;
-  const opponent = white ? game.black : game.white;
-  const text = game.status === 'LIVE' ? 'Partiet ditt pågår' : game.status === 'PENDING' ? 'Resultatet venter på bekreftelse' : 'Det er din tur til å spille';
-  return (
-    <section aria-label="Partiet ditt" className="panel -mt-4 flex flex-wrap items-center gap-x-6 gap-y-4 p-5 shadow-[inset_0_0_0_2.5px_var(--color-brass),0_18px_30px_-18px_rgb(0_0_0/0.8)] sm:p-6">
-      <PlayerBadge player={opponent} size="lg" />
-      <div className="min-w-0 flex-1 basis-52">
-        <p className="font-bold text-brass">{text}</p>
-        <p className="font-display text-2xl font-extrabold sm:text-3xl">Mot {opponent.displayName}</p>
-        <p className="text-sage">Du har {white ? 'hvite' : 'svarte'} brikker</p>
-      </div>
-      <LinkButton to={`/matches/${game.id}`} variant="primary" size="lg">{game.status === 'SCHEDULED' ? 'Start eller registrer' : 'Åpne partiet'}</LinkButton>
-    </section>
-  );
+  return <div className="-mt-4"><NextGame key={game.id} game={{ ...game, timeControl: game.timeControl ?? (game.stage === 'MAIN' ? t.timeControl ?? undefined : undefined) }} me={user.id} onChange={onChange} /></div>;
 }
 
-function CurrentRound({ tournament: t }: { tournament: Tournament }) {
+function CurrentRound({ tournament: t, user, isAdmin, onChange }: { tournament: Tournament; user: User; isAdmin: boolean; onChange: () => void }) {
+  const [asking, setAsking] = useState<TournamentGame | null>(null);
   const active = t.rounds.filter((r) => r.status === 'ACTIVE' && r.pairings.length > 0);
   if (active.length === 0) return null;
+  const canRegister = (p: Pairing) => isAdmin && !p.walkover && !involves(p, user.id) && (p.currentGame?.status === 'SCHEDULED' || p.currentGame?.status === 'LIVE');
   return (
     <>
       {active.map((round) => (
         <section key={round.id} aria-label={`${roundTitle(round)}, pågår`}>
           <SectionTitle>{roundTitle(round)}</SectionTitle>
-          <ul className="grid gap-4 md:grid-cols-2">
-            {[...round.pairings].sort((a, b) => a.board - b.board).map((p) => <li key={p.id}><PairingCard pairing={p} /></li>)}
+          <ul className="grid items-start gap-4 md:grid-cols-2">
+            {[...round.pairings].sort((a, b) => a.board - b.board).map((p) => (
+              <li key={p.id}>
+                <PairingCard pairing={p} action={canRegister(p) && (
+                  <button type="button" onClick={() => setAsking(p.currentGame)} aria-label={`Registrer resultat, ${p.white!.displayName} mot ${p.black!.displayName}`}
+                    className="press flex min-h-12 w-full items-center justify-center gap-2 border-t-2 border-line font-bold text-brass hover:bg-raise"><Flag size={18} aria-hidden="true" />Registrer resultat</button>
+                )} />
+              </li>
+            ))}
           </ul>
         </section>
       ))}
+      {asking && (
+        <ResultSheet game={asking} path={asking.status === 'LIVE' ? 'finish' : 'report'} onClose={() => setAsking(null)}
+          note={`${asking.white.displayName} (hvit) mot ${asking.black.displayName} (svart)`} onDone={() => { setAsking(null); onChange(); }} />
+      )}
     </>
   );
 }
@@ -211,27 +217,42 @@ function Winners({ tournament: t, champion }: { tournament: Tournament; champion
   );
 }
 
-function SignUp({ tournament, isAdmin, onChange }: { tournament: Tournament; isAdmin: boolean; onChange: (t: Tournament) => void }) {
+function SignUp({ tournament: t, isAdmin, onChange, onStart }: { tournament: Tournament; isAdmin: boolean; onChange: (t: Tournament) => void; onStart: () => Promise<void> }) {
   const users = useApi<User[]>(isAdmin ? '/api/users' : null);
-  const [pick, setPick] = useState<number | ''>('');
   const [error, setError] = useState<ApiError | null>(null);
-  const available = (users.data ?? []).filter((u) => !tournament.participants.some((p) => p.user.id === u.id));
+  const [busy, setBusy] = useState(false);
+  const available = (users.data ?? []).filter((u) => u.enabled !== false && !t.participants.some((p) => p.user.id === u.id));
+  const count = t.participants.length;
 
   async function change(work: () => Promise<Tournament>) {
+    setBusy(true);
     setError(null);
     try {
       onChange(await work());
     } catch (e) {
       setError(e as ApiError);
+    } finally {
+      setBusy(false);
     }
   }
 
+  const add = (userId: number) => api.post<Tournament>(`/api/tournaments/${t.id}/participants`, { userId });
+
+  /** One after the other, showing each as it is added; the ones already in stay in if a later one is refused. */
+  const addAll = () => change(async () => {
+    let latest = t;
+    for (const u of available) {
+      latest = await add(u.id);
+      onChange(latest);
+    }
+    return latest;
+  });
+
   return (
     <section aria-labelledby="pameldte">
-      <SectionTitle id="pameldte">Påmeldte ({tournament.participants.length})</SectionTitle>
-      <p className="-mt-2 mb-4 text-sage">Seedingen settes etter rating i {CATEGORY_LABEL[tournament.category].toLowerCase()} når turneringen starter.</p>
+      <SectionTitle id="pameldte">Påmeldte ({count})</SectionTitle>
       <ul className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {tournament.participants.map((p) => (
+        {t.participants.map((p) => (
           <li key={p.id} className="panel flex items-center gap-3 p-3.5">
             <PlayerBadge player={p.user} />
             <span className="min-w-0 flex-1">
@@ -239,33 +260,37 @@ function SignUp({ tournament, isAdmin, onChange }: { tournament: Tournament; isA
               <span className="text-sm text-sage tabular">{p.seedRating}</span>
             </span>
             {isAdmin && (
-              <button type="button" aria-label={`Fjern ${p.user.displayName}`} className="press min-h-10 rounded-lg px-3 text-sm font-bold text-coral hover:bg-raise"
-                onClick={() => void change(() => api.delete<Tournament>(`/api/tournaments/${tournament.id}/participants/${p.user.id}`))}>Fjern</button>
+              <button type="button" aria-label={`Fjern ${p.user.displayName}`} className="press min-h-11 rounded-lg px-3 text-sm font-bold text-coral hover:bg-raise"
+                onClick={() => void change(() => api.delete<Tournament>(`/api/tournaments/${t.id}/participants/${p.user.id}`))}>Fjern</button>
             )}
           </li>
         ))}
-        {tournament.participants.length < 2 && <li className="well grid min-h-18 place-items-center text-sage">Ledig stol</li>}
+        {count < 2 && <li className="well grid min-h-18 place-items-center text-sage">Ledig stol</li>}
       </ul>
-      {isAdmin && (
-        <div className="mt-5 flex max-w-md items-end gap-3">
-          <div className="min-w-0 flex-1"><PlayerPicker label="Legg til spiller" users={available} value={pick} onChange={setPick} /></div>
-          <Button className="shrink-0 whitespace-nowrap" disabled={pick === ''} onClick={() => void change(async () => {
-            const next = await api.post<Tournament>(`/api/tournaments/${tournament.id}/participants`, { userId: pick });
-            setPick('');
-            return next;
-          })}>Legg til</Button>
+      {isAdmin && available.length > 0 && (
+        <div className="mt-6">
+          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+            <h3 className="text-xl">Hvem skal være med?</h3>
+            {available.length > 1 && <Button variant="quiet" disabled={busy} onClick={() => void addAll()}>Legg til alle</Button>}
+          </div>
+          <Faces label="Legg til spillere" verb="Legg til" players={available} chosen={() => false} onPick={(id) => void change(() => add(id))} />
         </div>
       )}
-      <div className="mt-3"><ErrorNotice error={error} /></div>
+      <div className="mt-3 empty:hidden"><ErrorNotice error={error} /></div>
+      <div className="mt-7 flex flex-wrap items-center gap-x-5 gap-y-3">
+        {isAdmin && <Button variant="primary" size="lg" className="max-sm:w-full" disabled={count < 2 || busy} onClick={async () => { setBusy(true); await onStart(); setBusy(false); }}>Start turneringen</Button>}
+        <p className="text-sage"><b className="text-ivory">{planText(t.format, count, t.timeControl ?? '', t.totalRounds ?? undefined)}</b><br />
+          {isAdmin ? 'Trekningen skjer når du starter.' : 'Turneringen starter når en administrator setter den i gang.'}</p>
+      </div>
     </section>
   );
 }
 
 function ArenaGame({ tournament }: { tournament: Tournament }) {
   const { user } = useAuth();
-  const players = tournament.participants.filter((p) => !p.withdrawn)
-    .map((p) => ({ ...p.user, role: 'PLAYER' as const, managed: false, enabled: true, mustChangePassword: false, chessComUsername: null, lichessUsername: null, ratings: {} as User['ratings'] }));
-  const [white, setWhite] = useState<number | ''>(user?.id ?? '');
+  const isAdmin = user?.role === 'ADMIN';
+  const players = tournament.participants.filter((p) => !p.withdrawn).map((p) => p.user);
+  const [white, setWhite] = useState<number | ''>(players.some((p) => p.id === user?.id) ? user!.id : '');
   const [black, setBlack] = useState<number | ''>('');
   const [result, setResult] = useState<GameResult | ''>('');
   const [error, setError] = useState<ApiError | null>(null);
@@ -280,7 +305,7 @@ function ArenaGame({ tournament }: { tournament: Tournament }) {
     setError(null);
     try {
       await api.post(`/api/tournaments/${tournament.id}/arena-games`, { whiteId: white, blackId: black, result });
-      toast(user?.role === 'ADMIN' ? 'Partiet er registrert' : 'Registrert. Teller når motstanderen har bekreftet');
+      toast(isAdmin ? 'Partiet er registrert' : 'Registrert. Teller når motstanderen har bekreftet');
       setResult('');
     } catch (e) {
       setError(e as ApiError);
@@ -291,14 +316,11 @@ function ArenaGame({ tournament }: { tournament: Tournament }) {
   }
 
   return (
-    <section aria-labelledby="arena-parti" className="panel flex max-w-2xl flex-col gap-4 p-6">
+    <section aria-labelledby="arena-parti" className="panel flex max-w-2xl flex-col gap-5 p-5 sm:p-6">
       <h2 id="arena-parti" className="text-2xl">Registrer arenaparti</h2>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <PlayerPicker label="Hvit" users={players} value={white} onChange={setWhite} exclude={black} />
-        <PlayerPicker label="Svart" users={players} value={black} onChange={setBlack} exclude={white} />
-      </div>
-      <ResultPicker name="arena" value={result} onChange={setResult} whiteName={name(white)} blackName={name(black)} />
-      <div><Button variant="primary" disabled={busy || white === '' || black === '' || !result} onClick={() => void register()}>Registrer</Button></div>
+      <Seats players={players} white={white} black={black} me={isAdmin ? undefined : user?.id} onChange={(w, b) => { setWhite(w); setBlack(b); }} />
+      <ResultPicker name="arena" legend="Hvem vant?" value={result} onChange={setResult} whiteName={name(white)} blackName={name(black)} />
+      <Button variant="primary" size="lg" className="sm:self-start" disabled={busy || white === '' || black === '' || !result} onClick={() => void register()}>Registrer</Button>
       <ErrorNotice error={error} />
     </section>
   );

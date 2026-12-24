@@ -59,6 +59,8 @@ export interface Game {
   correction?: { reason: string; by: PlayerRef; at: string };
   clock?: ServerClock;
   opening?: Opening;
+  /** The tournament it belongs to. Absent for other games, and from older servers. */
+  tournament?: { id: number; name: string };
 }
 
 /** A named opening from Lichess's list; {@code family} is the part before the colon. */
@@ -196,7 +198,7 @@ export interface TournamentSummary {
 
 export interface TournamentGame {
   id: number; status: GameStatus; result?: GameResult; stage: string; category: Category; rated: boolean;
-  white: PlayerRef; black: PlayerRef; playedAt: string;
+  white: PlayerRef; black: PlayerRef; playedAt: string; timeControl?: string; registeredBy?: PlayerRef;
 }
 
 export interface Pairing {

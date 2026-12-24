@@ -186,6 +186,23 @@
 }
 .veil { animation: veil 160ms ease-out both; }
 
+/*
+ * The chess clock is a surface to hit, not a page to read: no scrolling, zooming, pull-to-refresh, text
+ * selection or long-press menu may take a press away.
+ */
+.clock-face {
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
+  overscroll-behavior: none;
+}
+.clock-face button { touch-action: none; }
+@keyframes nudge {
+  30% { box-shadow: inset 0 0 0 14px var(--color-brass); }
+}
+.nudge { animation: nudge 500ms ease-out 2; }
+
 /* Bars and podiums grow to their value once, when they first appear. */
 @keyframes grow-x {
   from { transform: scaleX(0); }

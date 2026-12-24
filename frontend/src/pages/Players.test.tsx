@@ -45,7 +45,7 @@ describe('PlayerPage', () => {
     mockApi({ get: get() });
     renderPage(<PlayerPage />, { url: '/players/3', route: '/players/:id' });
     expect(await screen.findByRole('heading', { level: 1, name: 'Ola' })).toBeInTheDocument();
-    expect(screen.getByText('1320')).toBeInTheDocument();
+    expect(screen.getAllByText('1320').length).toBeGreaterThan(0); // the chart, loaded on its own, may show it too
     expect(screen.getByText('12 partier: 7 seire, 2 remis, 3 tap')).toBeInTheDocument();
     expect(screen.getByText('3 seire')).toBeInTheDocument();
     expect(screen.getByText('84.2 %')).toBeInTheDocument();
@@ -75,7 +75,8 @@ describe('PlayerPage', () => {
     const api = mockApi({ get: get([['/api/users/2/stats', makeStats()]]) });
     const { user } = renderPage(<PlayerPage />, { url: '/players/2', route: '/players/:id' });
     await screen.findByRole('heading', { name: 'Sammenlign med' });
-    await user.selectOptions(await screen.findByLabelText('Motstander'), 'Per');
+    await screen.findByRole('option', { name: 'Per' });
+    await user.selectOptions(screen.getByLabelText('Motstander'), 'Per');
     expect(api.get).toHaveBeenCalledWith('/api/matchups?a=2&b=4&category=RAPID');
   });
 

@@ -91,6 +91,15 @@ export function CheckField({ label, ...props }: InputHTMLAttributes<HTMLInputEle
   );
 }
 
+/** A tap this soon after a sheet opened was meant for the button that opened it: a double tap, or a finger still on its way up. */
+const OPENING_MS = 400;
+
+/** The dark table behind a dialog. A tap on it closes the dialog. */
+export function Veil({ onClose }: { onClose: () => void }) {
+  const [opened] = useState(() => Date.now());
+  return <div className="veil absolute inset-0 bg-table-deep/80" aria-hidden="true" data-testid="veil" onClick={() => { if (Date.now() - opened > OPENING_MS) onClose(); }} />;
+}
+
 /** A server error inline, with its code small so it can be reported. */
 export function ErrorNotice({ error }: { error: ApiError | null }) {
   if (!error) return null;

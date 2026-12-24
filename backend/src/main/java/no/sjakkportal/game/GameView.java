@@ -13,7 +13,12 @@ public record GameView(long id, String status, String result, String termination
                        boolean rated, String stage, Long tournamentPairingId, boolean featured, String source, Player white, Player black, Player registeredBy, Player confirmedBy,
                        String rejectionReason, int plyCount, String initialFen, String currentFen, String comment, Instant playedAt,
                        Integer whiteRatingBefore, Integer whiteRatingDelta, Integer blackRatingBefore, Integer blackRatingDelta,
-                       String pgn, List<Move> moves, Correction correction, Clock clock, Opening opening) {
+                       String pgn, List<Move> moves, Correction correction, Clock clock, Opening opening,
+                       Tournament tournament) {
+
+    /** The tournament the game belongs to, so its page can lead back there. */
+    public record Tournament(long id, String name) {
+    }
 
     /** The named opening (Lichess's list); {@code family} is the part before the colon, e.g. "Sicilian Defense". */
     public record Opening(String eco, String name, String family) {

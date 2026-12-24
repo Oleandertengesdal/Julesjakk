@@ -87,6 +87,29 @@ describe('HomePage', () => {
     expect(kari.id).toBe(2);
   });
 
+  it('puts my next game first, with the clock one tap away, and the others under it', async () => {
+    const mine = [makeGame({ id: 60, status: 'LIVE', result: undefined, timeControl: '5+3' }),
+      makeGame({ id: 61, status: 'SCHEDULED', result: undefined, white: ola, black: kari, tournament: { id: 5, name: 'Julecupen' } })];
+    mockApi({ get: [['/api/games/next', mine], ...base] });
+    const { user } = renderPage(<HomePage />, { url: '/' });
+    const first = await screen.findByRole('region', { name: 'Partiet ditt' });
+    expect(first).toHaveTextContent('Partiet ditt pågår');
+    expect(screen.getByRole('link', { name: /Mot Ola.*Ikke spilt, Julecupen/ })).toHaveAttribute('href', '/matches/61');
+    await user.click(within(first).getByRole('button', { name: 'Til sjakkuret' }));
+    expect(await screen.findByText('Side: /matches/60/klokke')).toBeInTheDocument();
+  });
+
+  it('hears at once when an opponent has registered something', async () => {
+    let pending: unknown[] = [];
+    mockApi({ get: [['/api/games/pending', () => pending], ...base.filter(([p]) => p !== '/api/games/pending')] });
+    renderPage(<HomePage />, { url: '/' });
+    await screen.findByText('Spilles nå');
+    expect(screen.queryByRole('region', { name: 'Venter på deg' })).toBeNull();
+    pending = [makeGame({ id: 50, status: 'PENDING', registeredBy: ola, white: ola, black: kari })];
+    act(() => emit('/topic/games/0', { type: 'changed', gameId: 50, status: 'PENDING' }));
+    expect(await screen.findByRole('region', { name: 'Venter på deg' })).toBeInTheDocument();
+  });
+
   it('works with a server from before tournaments listed their players', async () => {
     const { players, champion, totalRounds, currentRound, ...old } = makeTournamentSummary();
     expect([players, champion, totalRounds, currentRound]).toHaveLength(4);

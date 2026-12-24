@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ApiError } from '../lib/api';
 import type { Tournament } from '../lib/types';
 import { adminUser, kari, kariUser, makeStanding, makeTournament, makeTournamentSummary, ola, olaUser, per } from '../test/fixtures';
-import { answerDialog, mockApi, renderPage } from '../test/harness';
+import { answerDialog, mockApi, renderPage, type Routes } from '../test/harness';
 import { emit, resync } from '../test/liveMock';
 import { forgetAnswers } from '../lib/useApi';
 import TournamentPage from './TournamentPage';
@@ -32,15 +32,38 @@ describe('TournamentsPage', () => {
     const api = mockApi({ get: [['/api/tournaments', []]], post: [['/api/tournaments', makeTournament({ id: 9 })]] });
     const { user } = renderPage(<TournamentsPage />, { url: '/tournaments', user: adminUser });
     await user.click(await screen.findByRole('button', { name: 'Ny turnering' }));
+    await user.clear(screen.getByLabelText('Navn'));
+    expect(screen.getByRole('button', { name: 'Opprett turnering' })).toBeDisabled();
     await user.type(screen.getByLabelText('Navn'), 'Nyttårsutslaget');
     await user.click(screen.getByRole('radio', { name: 'Utslag' }));
-    await user.clear(screen.getByLabelText('Tidskontroll'));
-    await user.type(screen.getByLabelText('Tidskontroll'), '5+3');
+    await user.click(screen.getByRole('radio', { name: '5+3' }));
     await user.selectOptions(screen.getByLabelText('Hvis et parti ender remis'), 'Armageddon');
     await user.click(screen.getByRole('button', { name: 'Opprett turnering' }));
     expect(api.post).toHaveBeenCalledWith('/api/tournaments', expect.objectContaining({ name: 'Nyttårsutslaget',
       format: 'SINGLE_ELIMINATION', category: 'BLITZ', drawResolution: 'ARMAGEDDON' }));
     expect(await screen.findByText('Side: /tournaments/9')).toBeInTheDocument();
+  });
+
+  it('signs up the ones who are here in the same go, and suggests what suits that many', async () => {
+    const api = mockApi({ get: [['/api/tournaments', []], ['/api/users', [adminUser, kariUser, olaUser]]],
+      post: [['/api/tournaments', makeTournament({ id: 9 })], ['/api/tournaments/9/participants', (_path: string, body: unknown) => ((body as { userId: number }).userId === 3
+        ? new ApiError(409, 'CHESS-TOURN-002', 'Stengt.', null) : makeTournament({ id: 9 }))]] });
+    const { user } = renderPage(<TournamentsPage />, { url: '/tournaments', user: adminUser });
+    await user.click(await screen.findByRole('button', { name: 'Ny turnering' }));
+    expect((screen.getByLabelText('Navn') as HTMLInputElement).value).toMatch(/^Turnering \d+\.\s\w+$/);
+    await user.click(await screen.findByRole('button', { name: 'Velg Kari' }));
+    await user.click(screen.getByRole('button', { name: 'Velg Ola' }));
+    expect(screen.getByRole('radio', { name: 'Alle mot alle, dobbel' })).toBeChecked();
+    expect(screen.getByText('Passer for 2')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Velg alle' }));
+    expect(screen.getByRole('radio', { name: 'Alle mot alle' })).toBeChecked();
+    expect(screen.getByText('3 spillere, 3 runder, opptil ca. 1 t 20 min')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Velg Admin' }));
+    await user.click(screen.getByRole('button', { name: 'Opprett turnering' }));
+    expect(await screen.findByText('Side: /tournaments/9')).toBeInTheDocument();
+    expect(api.post.mock.calls.slice(1)).toEqual([['/api/tournaments/9/participants', { userId: 2 }], ['/api/tournaments/9/participants', { userId: 3 }]]);
+    // One was refused: the tournament is there all the same, and says so.
+    expect(screen.getByText(/Én spiller ble ikke lagt til/)).toBeInTheDocument();
   });
 
   it('sends Swiss rounds and arena times, and shows refusals', async () => {
@@ -60,7 +83,7 @@ describe('TournamentsPage', () => {
   });
 });
 
-async function openTournament(t: Tournament, user = kariUser, post: [string, unknown][] = [], extraGet: [string, unknown][] = []) {
+async function openTournament(t: Tournament, user = kariUser, post: Routes = [], extraGet: [string, unknown][] = []) {
   const api = mockApi({ get: [['/api/tournaments/5', t], ['/api/users', [adminUser, kariUser, olaUser]], ...extraGet], post,
     del: [[/participants/, makeTournament({ status: 'DRAFT', participants: [] })]] });
   const view = renderPage(<TournamentPage />, { url: '/tournaments/5', route: '/tournaments/:id', user });
@@ -117,8 +140,7 @@ describe('TournamentPage', () => {
       ['/api/tournaments/5/cancel', makeTournament({ status: 'CANCELLED' })],
     ]);
     expect(screen.getByRole('button', { name: 'Start turneringen' })).toBeDisabled();
-    await user.selectOptions(await screen.findByLabelText('Legg til spiller'), 'Kari');
-    await user.click(screen.getByRole('button', { name: 'Legg til' }));
+    await user.click(await screen.findByRole('button', { name: 'Legg til Kari' }));
     expect(api.post).toHaveBeenCalledWith('/api/tournaments/5/participants', { userId: 2 });
     await user.click(await screen.findByRole('button', { name: 'Start turneringen' }));
     expect(api.post).toHaveBeenCalledWith('/api/tournaments/5/start', {});
@@ -126,6 +148,22 @@ describe('TournamentPage', () => {
     await answerDialog(user, 'Avlys turneringen');
     expect(api.post).toHaveBeenCalledWith('/api/tournaments/5/cancel', {});
     expect(await screen.findByText('Avlyst')).toBeInTheDocument();
+  });
+
+  it('adds everyone at once, one after the other', async () => {
+    const seat = (id: number, user: typeof kari) => ({ id, user, seed: id, seedRating: 1200, withdrawn: false });
+    const draft = makeTournament({ status: 'DRAFT', participants: [] });
+    let participants: ReturnType<typeof seat>[] = [];
+    const { user, api } = await openTournament(draft, adminUser, [['/api/tournaments/5/participants', (_p: string, body: unknown) => {
+      const ref = [adminUser, kariUser, olaUser].find((u) => u.id === (body as { userId: number }).userId)!;
+      participants = [...participants, seat(ref.id, { id: ref.id, username: ref.username, displayName: ref.displayName })];
+      return { ...draft, participants };
+    }]]);
+    await user.click(await screen.findByRole('button', { name: 'Legg til alle' }));
+    expect(await screen.findByRole('heading', { name: 'Påmeldte (3)' })).toBeInTheDocument();
+    expect(api.post.mock.calls.map(([, body]) => body)).toEqual([{ userId: 1 }, { userId: 2 }, { userId: 3 }]);
+    expect(screen.getByText('3 spillere, 3 runder, opptil ca. 2 t 10 min')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Legg til/ })).toBeNull();
   });
 
   it('shows a knockout: draw rule, bracket and who went through', async () => {
@@ -149,10 +187,11 @@ describe('TournamentPage', () => {
     expect(screen.getByRole('heading', { name: 'Registrer arenaparti' })).toBeInTheDocument();
     expect(screen.getByText('3 på rad')).toBeInTheDocument();
     const form = screen.getByRole('region', { name: 'Registrer arenaparti' });
-    await user.selectOptions(within(form).getByLabelText('Svart'), 'Ola');
+    await user.click(within(form).getByRole('button', { name: 'Velg Ola' }));
+    await user.click(within(form).getByRole('button', { name: 'Velg Kari' }));
     await user.click(within(form).getByLabelText('Hvit vant'));
     await user.click(within(form).getByRole('button', { name: 'Registrer' }));
-    expect(api.post).toHaveBeenCalledWith('/api/tournaments/5/arena-games', { whiteId: 1, blackId: 3, result: 'WHITE_WIN' });
+    expect(api.post).toHaveBeenCalledWith('/api/tournaments/5/arena-games', { whiteId: 3, blackId: 2, result: 'WHITE_WIN' });
     await user.click(screen.getByRole('button', { name: 'Avslutt arenaen' }));
     expect(api.post).toHaveBeenCalledWith('/api/tournaments/5/finish', {});
   });
@@ -170,12 +209,57 @@ describe('TournamentPage', () => {
     expect(await screen.findByText('Finner det ikke')).toBeInTheDocument();
   });
 
+  const withGame = (extra: object, more: Partial<Tournament> = {}) => {
+    const t = makeTournament(more);
+    t.rounds[0].pairings[0].currentGame = { ...t.rounds[0].pairings[0].currentGame!, ...extra };
+    return t;
+  };
+
+  it('asks me to confirm what my opponent registered, right there', async () => {
+    const { user, api } = await openTournament(withGame({ status: 'PENDING', result: 'WHITE_WIN', registeredBy: ola }), kariUser,
+      [['/api/games/40/confirm', {}], ['/api/games/40/reject', {}]]);
+    const mine = screen.getByRole('region', { name: 'Partiet ditt' });
+    expect(mine).toHaveTextContent('Stemmer resultatet?');
+    expect(mine).toHaveTextContent('Kari 1–0 Ola');
+    await user.click(within(mine).getByRole('button', { name: 'Avvis' }));
+    await answerDialog(user, 'Avvis', 'Det var remis');
+    expect(api.post).toHaveBeenCalledWith('/api/games/40/reject', { reason: 'Det var remis' });
+    await user.click(within(mine).getByRole('button', { name: 'Bekreft resultatet' }));
+    expect(api.post).toHaveBeenCalledWith('/api/games/40/confirm', {});
+  });
+
+  it('tells me who I am waiting for after I registered', async () => {
+    await openTournament(withGame({ status: 'PENDING', result: 'WHITE_WIN', registeredBy: kari }));
+    const mine = screen.getByRole('region', { name: 'Partiet ditt' });
+    expect(mine).toHaveTextContent('Venter på at Ola bekrefter');
+    expect(within(mine).queryByRole('button', { name: 'Bekreft resultatet' })).toBeNull();
+  });
+
+  it('lets an admin register the result of any game in the round without opening it', async () => {
+    const { user, api } = await openTournament(makeTournament(), adminUser, [['/api/games/40/report', { id: 40, status: 'FINISHED' }]]);
+    await user.click(screen.getByRole('button', { name: 'Registrer resultat, Kari mot Ola' }));
+    const sheet = screen.getByRole('dialog', { name: 'Hvem vant?' });
+    expect(sheet).toHaveTextContent('Kari (hvit) mot Ola (svart)');
+    await user.click(within(sheet).getByLabelText('Svart vant'));
+    await user.click(within(sheet).getByRole('button', { name: 'Registrer resultatet' }));
+    expect(api.post).toHaveBeenCalledWith('/api/games/40/report', { result: 'BLACK_WIN' });
+    expect(await screen.findByText('Partiet er registrert')).toBeInTheDocument();
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('starts my game with the clock in one tap', async () => {
+    const { user, api } = await openTournament(makeTournament(), kariUser, [['/api/games/40/start', { id: 40, status: 'LIVE', timeControl: '15+10' }]]);
+    await user.click(screen.getByRole('button', { name: 'Start med sjakkur' }));
+    expect(api.post).toHaveBeenCalledWith('/api/games/40/start', {});
+    expect(await screen.findByText('Side: /matches/40/klokke')).toBeInTheDocument();
+  });
+
   it('points to my own game first', async () => {
     await openTournament(makeTournament());
     const mine = screen.getByRole('region', { name: 'Partiet ditt' });
     expect(mine).toHaveTextContent('Mot Ola');
     expect(mine).toHaveTextContent('hvite brikker');
-    expect(within(mine).getByRole('link', { name: 'Start eller registrer' })).toHaveAttribute('href', '/matches/40');
+    expect(within(mine).getAllByRole('button').map((b) => b.textContent)).toEqual(['Start med sjakkur', 'Til brettet', 'Ferdig spilt']);
   });
 
   it('shows everyone against everyone as a table that opens the games', async () => {

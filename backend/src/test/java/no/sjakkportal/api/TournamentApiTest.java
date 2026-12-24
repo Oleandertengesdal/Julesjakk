@@ -127,6 +127,54 @@ class TournamentApiTest extends ApiIntegrationTest {
         return ids.entrySet().stream().filter(e -> e.getValue() == userId).map(Map.Entry::getKey).findFirst().orElseThrow();
     }
 
+    /** "Din tur": the games a player should sit down to now. */
+    @Nested
+    class NextGames {
+
+        private JsonNode next(String player) throws Exception {
+            MvcResult result = mvc.perform(as(get("/api/games/next"), token(player))).andReturn();
+            assertThat(result.getResponse().getStatus()).isEqualTo(200);
+            return body(result);
+        }
+
+        @Test
+        void isTheFirstUnplayedGameInEachTournamentWithTheTournamentsName() throws Exception {
+            long tournament = started(tournament("ROUND_ROBIN"), "anne", "bjorn", "cecilie", "dag");
+
+            JsonNode games = next("anne");
+            assertThat(games).hasSize(1);
+            JsonNode game = games.get(0);
+            assertThat(game.get("status").asText()).isEqualTo("SCHEDULED");
+            assertThat(List.of(white(game), black(game))).contains(id("anne"));
+            assertThat(game.get("tournament").get("id").asLong()).isEqualTo(tournament);
+            assertThat(game.get("tournament").get("name").asText()).isEqualTo("Julecup ROUND_ROBIN");
+            // It is the one in the round being played now.
+            assertThat(openGames(tournament).stream().map(g -> g.get("id").asLong()).toList()).contains(game.get("id").asLong());
+
+            adminReport(game.get("id").asLong(), "DRAW");
+            JsonNode after = next("anne");
+            assertThat(after.size() == 0 || after.get(0).get("id").asLong() != game.get("id").asLong()).isTrue();
+            assertThat(next("eva")).isEmpty();
+        }
+
+        @Test
+        void aGameInProgressComesFirstAndACancelledTournamentHasNone() throws Exception {
+            long tournament = started(tournament("ROUND_ROBIN"), "anne", "bjorn");
+            MvcResult live = post(token("anne"), "/api/games/live", Map.of("whiteId", id("anne"), "blackId", id("cecilie")));
+            long liveGame = body(live).get("id").asLong();
+
+            JsonNode games = next("anne");
+            assertThat(games).hasSize(2);
+            assertThat(games.get(0).get("id").asLong()).isEqualTo(liveGame);
+            assertThat(games.get(0).has("tournament")).isFalse();
+
+            post(adminToken, "/api/tournaments/" + tournament + "/cancel", Map.of());
+            assertThat(next("anne")).hasSize(1);
+            post(token("anne"), "/api/games/" + liveGame + "/finish", Map.of("result", "DRAW"));
+            assertThat(next("anne")).isEmpty();
+        }
+    }
+
     @Nested
     class Setup {
 
@@ -321,6 +369,10 @@ class TournamentApiTest extends ApiIntegrationTest {
             assertThat(report(token(whiteName), gameId, "WHITE_WIN").getResponse().getStatus()).isEqualTo(200);
             assertThat(detail(tournament).get("status").asText()).isEqualTo("ACTIVE");
             assertThat(detail(tournament).get("standings").get(0).get("score").asDouble()).isZero();
+            // The page can tell the one who reported to wait and the other one to confirm.
+            JsonNode waiting = detail(tournament).at("/rounds/0/pairings/0/currentGame");
+            assertThat(waiting.at("/registeredBy/username").asText()).isEqualTo(whiteName);
+            assertThat(waiting.get("timeControl").asText()).isEqualTo("15+10");
 
             assertThat(post(token(blackName), "/api/games/" + gameId + "/confirm", Map.of()).getResponse().getStatus()).isEqualTo(200);
             JsonNode done = detail(tournament);

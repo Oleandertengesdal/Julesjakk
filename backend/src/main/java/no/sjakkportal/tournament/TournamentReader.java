@@ -42,7 +42,7 @@ public class TournamentReader {
     }
 
     private record GameRow(long id, Long tournamentPairingId, long whiteId, long blackId, String status, String result,
-                           String stage, String category, boolean rated, java.sql.Timestamp playedAt) {
+                           String stage, String category, boolean rated, java.sql.Timestamp playedAt, String timeControl, Long registeredBy) {
     }
 
     private final JdbcClient jdbc;
@@ -112,7 +112,7 @@ public class TournamentReader {
                 .param(tournamentId).query(PairingRow.class).list();
         List<GameRow> games = jdbc.sql("""
                         SELECT g.id, g.tournament_pairing_id, g.white_id, g.black_id, g.status, g.result, g.stage, g.category, g.rated,
-                            g.played_at
+                            g.played_at, g.time_control, g.registered_by
                         FROM game g JOIN tournament_pairing p ON p.id = g.tournament_pairing_id
                         JOIN tournament_round r ON r.id = p.round_id WHERE r.tournament_id = ? ORDER BY g.played_at, g.id""")
                 .param(tournamentId).query(GameRow.class).list();
@@ -120,7 +120,8 @@ public class TournamentReader {
         Map<Long, GameSummary> gameById = new HashMap<>();
         for (GameRow game : games) {
             GameSummary summary = new GameSummary(game.id(), game.status(), game.result(), game.stage(), game.category(), game.rated(),
-                    users.get(game.whiteId()), users.get(game.blackId()), game.playedAt().toInstant());
+                    users.get(game.whiteId()), users.get(game.blackId()), game.playedAt().toInstant(), game.timeControl(),
+                    game.registeredBy() == null ? null : users.get(game.registeredBy()));
             gameById.put(game.id(), summary);
             gamesByPairing.computeIfAbsent(game.tournamentPairingId(), k -> new ArrayList<>()).add(summary);
         }

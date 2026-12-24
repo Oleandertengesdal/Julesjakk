@@ -1,12 +1,16 @@
+import { ArrowUpDown, Flag, Pause, Play, Undo2, X, type LucideIcon } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link, useNavigate, useParams } from 'react-router';
+import { ResultSheet } from '../components/ResultSheet';
 import { ErrorNotice, Loading } from '../components/ui';
 import { api, ApiError } from '../lib/api';
-import { clockOfTimeControl } from '../lib/format';
 import {
-  checkFlag, formatClock, needsSide, pause, press, restore, resume, resync, snapshot, start, timeLeft, type ClockState, type Side,
+  checkFlag, formatClock, fromServer, needsSide, pause, press, restore, resume, resync, snapshot, start, takeBack, timeLeft, type ClockState, type Side,
 } from '../lib/clock';
 import { rememberClockPhone } from '../lib/clockPhone';
+import { clockOfTimeControl } from '../lib/format';
+import { useResync, useTopic } from '../lib/live';
+import { playSound } from '../lib/sound';
 import type { Game, PlayerRef } from '../lib/types';
 import { useApi } from '../lib/useApi';
 import { useWakeLock } from '../lib/useWakeLock';
@@ -33,9 +37,9 @@ function loadSaved(game: Game): ClockState | null {
   }
 }
 
-function save(game: Game, state: ClockState) {
+function save(gameId: number, playedAt: string, state: ClockState) {
   try {
-    localStorage.setItem(savedKey(game.id), JSON.stringify({ playedAt: game.playedAt, state }));
+    localStorage.setItem(savedKey(gameId), JSON.stringify({ playedAt, state }));
   } catch {
     // Private mode or full storage: the server copy still works.
   }
@@ -61,60 +65,102 @@ function controlOf(timeControl: string | undefined): [number, number, number] | 
  */
 export default function ClockPage() {
   const { id } = useParams();
-  const { data: game, error, loading } = useApi<Game>(`/api/games/${id}`);
+  const { data: game, setData, error, loading, reload } = useApi<Game>(`/api/games/${id}`);
+  useTopic<{ type: string; game: Game }>(`/topic/games/${id}`, (message) => message.type === 'game' && setData(message.game));
+  useResync(() => void reload());
+  // Opens on a fresh answer, since a remembered one may hold an old clock, and then stays open: a clock that
+  // is running must not give way to a "loading" or "no connection" page.
+  const open = useRef(false);
+  if (game && !loading) open.current = true;
 
   const over = !!game && game.status !== 'LIVE';
   useEffect(() => {
     if (over && game) forget(game.id);
   }, [over, game]);
 
-  if (error) return <Centered><ErrorNotice error={error} /></Centered>;
-  if (loading || !game) return <Centered><Loading label="Henter partiet" /></Centered>;
-  if (game.status !== 'LIVE') {
-    return <Centered><p>Partiet er ikke i gang, så klokken kan ikke brukes.</p><BackLink id={game.id} /></Centered>;
+  if (!game || !open.current) return <Centered>{error ? <ErrorNotice error={error} /> : <Loading label="Henter partiet" />}</Centered>;
+  if (over) {
+    const ended = game.status === 'FINISHED' || game.status === 'PENDING';
+    return <Centered><p className="text-xl font-bold">{ended ? 'Partiet er ferdig.' : 'Partiet er ikke i gang, så klokken kan ikke brukes.'}</p><BackLink id={game.id} /></Centered>;
   }
   const control = controlOf(game.timeControl);
   if (!control) {
     return <Centered><p>Partiet har ingen tidskontroll. Start et nytt parti med for eksempel 5+3 for å bruke sjakkur.</p><BackLink id={game.id} /></Centered>;
   }
-  return <Clock game={game} control={control} />;
+  // A tournament game that is started over keeps its id but gets a new start, and a new clock.
+  return <Clock key={game.playedAt} game={game} control={control} onStale={() => void reload()} />;
 }
 
-function Clock({ game, control }: { game: Game; control: [number, number, number] }) {
+/** The same half twice within this is one hand: a second finger, or the edge of the palm. */
+const ONE_HAND_MS = 300;
+const HINT_MS = 2500;
+
+function Clock({ game, control, onStale }: { game: Game; control: [number, number, number]; onStale: () => void }) {
   const navigate = useNavigate();
+  const { id: gameId, playedAt } = game;
   const [state, setState] = useState<ClockState>(() => restore(loadSaved(game), game.clock, Date.now(), control));
   // The newest state, for taps that land before React has re-rendered and for the sender.
   const latest = useRef(state);
+  // The clock just before the last press, while that press can still be taken back.
+  const [undo, setUndo] = useState<ClockState | null>(null);
   const [flipped, setFlipped] = useState(false);
   const [, setTick] = useState(0);
+  const [hint, setHint] = useState(false);
+  const [asking, setAsking] = useState<'paused' | 'running' | null>(null);
   const [finishing, setFinishing] = useState(false);
   const [finishError, setFinishError] = useState<ApiError | null>(null);
+  const lastPress = useRef<{ side: Side; at: number } | null>(null);
+  const hintTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const now = Date.now();
 
   const commit = useCallback((next: ClockState) => {
     latest.current = next;
     setState(next);
-    save(game, next);
-  }, [game]);
+    save(gameId, playedAt, next);
+  }, [gameId, playedAt]);
 
-  const sync = useClockSync(game.id, latest, game.clock?.sequence ?? 0, () => commit(resync(latest.current)));
+  const stale = useRef(false);
+  const sync = useClockSync(gameId, latest, game.clock?.sequence ?? 0, () => commit(resync(latest.current)), () => {
+    stale.current = true;
+    onStale();
+  });
+  const { send, confirm } = sync;
 
-  const change = useCallback((next: (s: ClockState, t: number) => ClockState) => {
+  /** Returns whether anything changed. */
+  const change = useCallback((next: (s: ClockState, t: number) => ClockState): boolean => {
     const current = latest.current;
     const updated = next(current, Date.now());
-    if (updated === current) return;
+    if (updated === current) return false;
     commit(updated);
-    rememberClockPhone(game.id);
-    sync.send();
-    if (updated.flagged && !current.flagged) navigator.vibrate?.([200, 100, 200]);
-  }, [commit, sync, game.id]);
+    setUndo(null);
+    rememberClockPhone(gameId);
+    send();
+    if (updated.flagged && !current.flagged) {
+      navigator.vibrate?.([200, 100, 200]);
+      playSound('end');
+    }
+    return true;
+  }, [commit, send, gameId]);
 
   // A saved copy newer than the server's (presses made while offline, then a reload) goes out now.
-  const { send } = sync;
   useEffect(() => {
-    save(game, latest.current);
+    save(gameId, playedAt, latest.current);
     send();
-  }, [game, send]);
+  }, [gameId, playedAt, send]);
+
+  // Another phone has pressed since, or got there first: show the same clock as the server. An answer to
+  // our own press comes back here too, and is never newer than what this phone shows.
+  const { clock: served } = game;
+  useEffect(() => {
+    if (!served) return;
+    const mine = latest.current.sequence;
+    if (served.sequence > mine || (stale.current && served.sequence === mine)) {
+      commit(fromServer(served, Date.now()));
+      setUndo(null);
+      confirm(served.sequence);
+    }
+    stale.current = false;
+  }, [served, commit, confirm]);
 
   // Repaint ten times a second and flag a player whose time runs out.
   useEffect(() => {
@@ -124,21 +170,49 @@ function Clock({ game, control }: { game: Game; control: [number, number, number
     }, 100);
     return () => clearInterval(timer);
   }, [change]);
+  useEffect(() => () => { if (hintTimer.current) clearTimeout(hintTimer.current); }, []);
 
   useWakeLock();
 
   function tap(side: Side) {
-    navigator.vibrate?.(25);
-    change((s, t) => press(s, side, t));
+    const at = Date.now();
+    if (lastPress.current?.side === side && at - lastPress.current.at < ONE_HAND_MS) return;
+    const before = latest.current;
+    if (change((s, t) => press(s, side, t))) {
+      lastPress.current = { side, at };
+      navigator.vibrate?.(25);
+      if (!latest.current.flagged) playSound('move');
+      if (before.running) setUndo(before);
+      setHint(false);
+    } else if (before.running && before.running !== side) {
+      // Never let a press just disappear: say why nothing happened.
+      setHint(true);
+      if (hintTimer.current) clearTimeout(hintTimer.current);
+      hintTimer.current = setTimeout(() => setHint(false), HINT_MS);
+    }
+  }
+
+  function finish() {
+    setAsking(latest.current.running ? 'running' : 'paused');
+    change(pause);
+  }
+
+  function playOn() {
+    if (asking === 'running') change(resume);
+    setAsking(null);
+  }
+
+  function leave() {
+    forget(gameId);
+    navigate(`/matches/${gameId}`);
   }
 
   async function registerTimeout(loser: Side) {
     setFinishing(true);
     setFinishError(null);
     try {
-      await api.post(`/api/games/${game.id}/finish`, { result: loser === 'WHITE' ? 'BLACK_WIN' : 'WHITE_WIN', termination: 'TIMEOUT' });
-      forget(game.id);
-      navigate(`/matches/${game.id}`);
+      await api.post(`/api/games/${gameId}/finish`, { result: loser === 'WHITE' ? 'BLACK_WIN' : 'WHITE_WIN', termination: 'TIMEOUT' });
+      leave();
     } catch (e) {
       setFinishError(e as ApiError);
       setFinishing(false);
@@ -147,65 +221,107 @@ function Clock({ game, control }: { game: Game; control: [number, number, number
 
   const halves: Side[] = flipped ? ['WHITE', 'BLACK'] : ['BLACK', 'WHITE'];
   const playerOf = (side: Side): PlayerRef => (side === 'WHITE' ? game.white : game.black);
+  const hintFor = (side: Side): string => {
+    if (state.flagged) return state.flagged === side ? 'Tiden er ute' : '';
+    if (!state.started) return 'Trykk for å starte';
+    if (state.paused) return 'Pause. Trykk for å fortsette';
+    if (needsSide(state)) return 'Trykk her hvis du nettopp trakk';
+    return state.running === side ? 'Trykk når du har trukket' : '';
+  };
+  const status = hint && state.running ? `Det er ${playerOf(state.running).displayName} sin tur`
+    : sync.unsynced ? 'Ikke lagret ennå – prøver igjen'
+      : !state.started ? 'Trykk hvor som helst for å starte. Hvit begynner.'
+        : 'Vises på TV-en';
 
   return (
-    <main className="grid h-dvh select-none grid-rows-[1fr_auto_1fr] bg-table-deep text-ivory">
+    <main onContextMenu={(event) => event.preventDefault()}
+      className="clock-face fixed inset-0 grid grid-rows-[minmax(0,1fr)_auto_minmax(0,1fr)] bg-table-deep text-ivory landscape:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] landscape:grid-rows-1">
       {halves.map((side, index) => {
-        const left = timeLeft(state, side, now);
-        const running = state.running === side;
-        const flagged = state.flagged === side;
-        const name = playerOf(side).displayName;
         const half = (
-          <button key={side} type="button" onClick={() => tap(side)} disabled={!!state.flagged}
-            aria-label={`${name}, ${formatClock(left)}${running ? ', klokken går' : ''}`}
-            className={`flex flex-col items-center justify-center gap-2 transition-colors ${index === 0 ? 'rotate-180' : ''} ${
-              flagged ? 'bg-berry text-white' : running ? 'bg-birch text-ink' : 'bg-panel text-ivory/75'}`}>
-            <span className="max-w-full truncate px-4 text-xl font-bold">{name} <span className="font-normal">({side === 'WHITE' ? 'hvit' : 'svart'})</span></span>
-            <span className={`tabular font-extrabold leading-none ${left < 20_000 && running ? 'text-berry' : ''}`}
-              style={{ fontSize: 'clamp(4rem, 22vw, 11rem)' }}>{formatClock(left)}</span>
-            {flagged && <span className="text-xl font-extrabold">Tiden er ute</span>}
-          </button>
+          <Half key={side} name={playerOf(side).displayName} side={side} left={timeLeft(state, side, now)} running={state.running === side}
+            flagged={state.flagged === side} disabled={!!state.flagged} far={index === 0} nudge={hint && state.running === side} hint={hintFor(side)} onPress={() => tap(side)} />
         );
         return index === 0
-          ? [half, <Controls key="controls" state={state} onStart={() => change(start)} onPause={() => change(pause)}
-              onResume={() => change(resume)} onFlip={() => setFlipped((f) => !f)} gameId={game.id} unsynced={sync.unsynced} />]
+          ? [half, (
+            <div key="controls" className="flex flex-col justify-center gap-1.5 px-2 py-2 landscape:w-28">
+              <div className="grid grid-cols-4 gap-1.5 landscape:grid-cols-1">
+                <Control icon={X} label="Lukk" name="Lukk klokken" onClick={() => navigate(`/matches/${gameId}`)} />
+                {state.running
+                  ? <Control icon={Undo2} label="Angre" name="Angre trykket" disabled={!undo} onClick={() => { if (undo) change((s) => takeBack(undo, s)); }} />
+                  : <Control icon={ArrowUpDown} label="Bytt side" name="Bytt side" onClick={() => setFlipped((f) => !f)} />}
+                {!state.started ? <Control main icon={Play} label="Start" name="Start klokken" onClick={() => change(start)} />
+                  : state.running ? <Control icon={Pause} label="Pause" name="Pause" onClick={() => change(pause)} />
+                    : state.paused ? <Control main icon={Play} label="Fortsett" name="Fortsett" onClick={() => change(resume)} /> : <span />}
+                <Control icon={Flag} label="Ferdig" name="Ferdig" onClick={finish} />
+              </div>
+              <p className="h-5 truncate text-center text-xs leading-5 text-sage landscape:h-15 landscape:whitespace-normal" role="status">{status}</p>
+            </div>
+          )]
           : half;
       })}
-      {state.flagged && (
-        <div role="alertdialog" aria-labelledby="flag-title" className="fixed inset-x-4 top-1/2 -translate-y-1/2 rounded-lg rise bg-ivory p-6 text-ink shadow-[0_30px_60px_rgb(0_0_0/0.6)]">
-          <h2 id="flag-title" className="text-xl font-extrabold">Tiden er ute for {playerOf(state.flagged).displayName}</h2>
-          <p className="mt-1 text-ink/75">Registrer resultatet, eller lukk klokken hvis dere avtaler noe annet.</p>
-          <div className="mt-4 flex flex-wrap gap-3">
+      {state.flagged && !asking && (
+        <div role="alertdialog" aria-labelledby="flag-title" className="fixed inset-x-4 top-1/2 mx-auto max-w-md -translate-y-1/2 rounded-2xl bg-ivory p-6 text-ink shadow-[0_30px_60px_rgb(0_0_0/0.6)]">
+          <h2 id="flag-title" className="text-2xl font-extrabold">Tiden er ute for {playerOf(state.flagged).displayName}</h2>
+          <div className="mt-5 flex flex-col gap-3">
             <button type="button" disabled={finishing} onClick={() => state.flagged && void registerTimeout(state.flagged)}
-              className="press rounded-xl bg-berry px-5 py-3 font-bold text-white">
+              className="press min-h-14 rounded-xl bg-berry px-5 py-3 text-lg font-bold text-white">
               Registrer: {playerOf(state.flagged === 'WHITE' ? 'BLACK' : 'WHITE').displayName} vant på tid
             </button>
-            <Link to={`/matches/${game.id}`} className="press rounded-xl border-2 border-ink/25 px-5 py-3 font-bold">Lukk klokken</Link>
+            <div className="grid grid-cols-2 gap-3">
+              <button type="button" onClick={() => setAsking('paused')} className="press min-h-12 rounded-xl border-2 border-ink/25 px-3 py-2 font-bold">Et annet resultat</button>
+              <Link to={`/matches/${gameId}`} className="press grid min-h-12 place-items-center rounded-xl border-2 border-ink/25 px-3 py-2 font-bold">Lukk</Link>
+            </div>
           </div>
-          <div className="mt-3"><ErrorNotice error={finishError} /></div>
+          <div className="mt-3 empty:hidden"><ErrorNotice error={finishError} /></div>
         </div>
       )}
+      {asking && <ResultSheet game={game} path="finish" hasMoves={game.plyCount > 0} onDone={leave} onClose={playOn} closeLabel={state.flagged ? 'Tilbake' : 'Spill videre'} />}
     </main>
   );
 }
 
-function Controls({ state, onStart, onPause, onResume, onFlip, gameId, unsynced }: {
-  state: ClockState; onStart: () => void; onPause: () => void; onResume: () => void; onFlip: () => void; gameId: number; unsynced: boolean;
+/**
+ * One player's half. It reacts the moment a finger lands. Waiting for a click loses presses: the browser makes
+ * none when the finger slides a little or another finger is on the screen, which is how people hit a clock.
+ */
+function Half({ name, side, left, running, flagged, disabled, far, nudge, hint, onPress }: {
+  name: string; side: Side; left: number; running: boolean; flagged: boolean; disabled: boolean; far: boolean; nudge: boolean; hint: string; onPress: () => void;
 }) {
-  const button = 'press min-h-12 rounded-xl bg-raise px-5 py-2 font-bold inline-flex items-center';
+  const handled = useRef(false);
+  const tone = flagged ? 'bg-berry text-white' : running ? 'bg-birch text-ink' : 'bg-panel text-ivory/80';
   return (
-    <div className="flex flex-wrap items-center justify-center gap-3 bg-table-deep px-3 py-3">
-      {!state.started && <button type="button" className={`${button} bg-brass! text-ink`} onClick={onStart}>Start klokken</button>}
-      {state.running && <button type="button" className={button} onClick={onPause}>Pause</button>}
-      {state.paused && !state.running && !state.flagged && <button type="button" className={`${button} bg-brass! text-ink`} onClick={onResume}>Fortsett</button>}
-      <button type="button" className={button} onClick={onFlip}>Bytt side</button>
-      <Link to={`/matches/${gameId}`} className={button}>Lukk</Link>
-      <p className="w-full text-center text-xs text-sage" role="status">
-        {!state.started ? 'Svart trykker for å starte hvits klokke.'
-          : needsSide(state) ? 'Klokken står. Den som nettopp trakk, trykker på sin side for å starte motstanderens klokke.'
-            : unsynced ? 'Ikke lagret ennå – prøver igjen.' : 'Vises på TV-en.'}
-      </p>
-    </div>
+    <button type="button" disabled={disabled} aria-label={`${name}, ${formatClock(left)}${running ? ', klokken går' : ''}`}
+      onPointerDown={(event) => {
+        if (event.button > 0) return;
+        handled.current = true;
+        onPress();
+      }}
+      // Clicks are for the keyboard and for screen readers; the click that ends a touch has been dealt with.
+      onClick={() => {
+        if (!handled.current) onPress();
+        handled.current = false;
+      }}
+      onKeyDown={() => { handled.current = false; }}
+      className={`flex min-h-0 flex-col items-center justify-center gap-1 overflow-hidden px-3 outline-none focus-visible:shadow-[inset_0_0_0_5px_var(--color-brass)] ${far ? 'portrait:rotate-180' : ''} ${nudge ? 'nudge' : ''} ${tone}`}>
+      <span className="flex max-w-full items-center gap-2.5 text-2xl font-bold">
+        <span className={`h-5 w-5 shrink-0 rounded-full border-2 ${running ? 'border-ink/60' : 'border-ivory/60'} ${side === 'WHITE' ? 'bg-white' : 'bg-black'}`} aria-hidden="true" />
+        <span className="truncate">{name}</span>
+      </span>
+      <span className={`tabular font-extrabold leading-none ${left < 20_000 && running ? 'text-berry' : ''}`}
+        style={{ fontSize: left >= 3_600_000 ? 'min(21vw, 24dvh)' : 'min(31vw, 26dvh)' }}>{formatClock(left)}</span>
+      <span className="h-7 text-lg font-bold opacity-75">{hint}</span>
+    </button>
+  );
+}
+
+function Control({ icon: Icon, label, name, onClick, disabled = false, main = false }: {
+  icon: LucideIcon; label: string; name: string; onClick: () => void; disabled?: boolean; main?: boolean;
+}) {
+  return (
+    <button type="button" aria-label={name} onClick={onClick} disabled={disabled}
+      className={`press flex min-h-14 flex-col items-center justify-center gap-0.5 rounded-xl text-sm font-bold disabled:opacity-35 ${main ? 'bg-brass text-ink' : 'bg-raise'}`}>
+      <Icon size={22} aria-hidden="true" />{label}
+    </button>
   );
 }
 
@@ -216,13 +332,16 @@ function Controls({ state, onStart, onPause, onResume, onFlip, gameId, unsynced 
  * slow copy of an earlier attempt that turns up later is refused as older. Sends never wait for a
  * sleeping server: they fail fast and are repeated, and the phone keeps time meanwhile.
  */
-function useClockSync(gameId: number, latest: React.RefObject<ClockState>, serverSequence: number, onResend: () => void) {
+function useClockSync(gameId: number, latest: React.RefObject<ClockState>, serverSequence: number, onResend: () => void,
+  onStale: () => void) {
   const confirmed = useRef(serverSequence);
   const inFlight = useRef(false);
   const retry = useRef<ReturnType<typeof setTimeout> | null>(null);
   const slow = useRef<ReturnType<typeof setTimeout> | null>(null);
   const resend = useRef(onResend);
   resend.current = onResend;
+  const refused = useRef(onStale);
+  refused.current = onStale;
   const [unsynced, setUnsynced] = useState(false);
 
   const flush = useCallback(async () => {
@@ -237,8 +356,12 @@ function useClockSync(gameId: number, latest: React.RefObject<ClockState>, serve
     } catch (e) {
       // Stale: the server already has this or something newer. Over: the game has ended. Neither is worth repeating.
       const settled = e instanceof ApiError && ['CHESS-GAME-005', 'CHESS-GAME-003', 'CHESS-GAME-007'].includes(e.code);
-      if (settled) confirmed.current = Math.max(confirmed.current, sending.sequence);
-      else failed = true;
+      if (settled) {
+        confirmed.current = Math.max(confirmed.current, sending.sequence);
+        refused.current(); // see what the server has instead
+      } else {
+        failed = true;
+      }
     } finally {
       inFlight.current = false;
       if (slow.current) clearTimeout(slow.current);
@@ -270,7 +393,8 @@ function useClockSync(gameId: number, latest: React.RefObject<ClockState>, serve
     if (retry.current) clearTimeout(retry.current);
     if (slow.current) clearTimeout(slow.current);
   }, []);
-  return { send, unsynced };
+  const confirm = useCallback((sequence: number) => { confirmed.current = Math.max(confirmed.current, sequence); }, []);
+  return { send, confirm, unsynced };
 }
 
 function Centered({ children }: { children: React.ReactNode }) {

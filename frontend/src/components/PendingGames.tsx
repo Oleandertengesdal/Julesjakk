@@ -42,7 +42,7 @@ export function PendingGames({ games, onChange, showReporter = false }: { games:
             <Link viewTransition to={`/matches/${game.id}`} className="min-w-0 flex-1 basis-64 hover:underline">
               <span className="flex items-center gap-2.5 text-lg font-bold">
                 <PlayerBadge player={game.white} size="sm" />{game.white.displayName}
-                <span className="font-display text-2xl">{resultMark(game.result)}</span>
+                <span className="whitespace-nowrap font-display text-2xl">{resultMark(game.result)}</span>
                 <PlayerBadge player={game.black} size="sm" />{game.black.displayName}
               </span>
               <span className="block text-sm text-sage">

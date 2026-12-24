@@ -121,6 +121,11 @@ public class GameController {
         return gameService.pendingFor(user.id());
     }
 
+    @GetMapping("/api/games/next")
+    List<GameView> nextForMe(@AuthenticationPrincipal CurrentUser user) {
+        return gameService.nextFor(user.id());
+    }
+
     @GetMapping("/api/admin/games/pending")
     List<GameView> allPending() {
         return gameService.allPending();

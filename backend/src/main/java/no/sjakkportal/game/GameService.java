@@ -414,13 +414,34 @@ public class GameService {
     public List<GameView> pendingFor(long userId) {
         return views(jdbc.sql("""
                         SELECT id FROM game WHERE status = 'PENDING' AND (white_id = :me OR black_id = :me)
-                          AND registered_by IS DISTINCT FROM :me ORDER BY played_at""")
+                          AND registered_by IS DISTINCT FROM :me ORDER BY played_at, id""")
+                .param("me", userId).query(Long.class).list());
+    }
+
+    /**
+     * The games this player should sit down to now: any they are in the middle of, then the first unplayed
+     * one in each tournament that is on.
+     */
+    @Transactional(readOnly = true)
+    public List<GameView> nextFor(long userId) {
+        return views(jdbc.sql("""
+                        SELECT id FROM (
+                            SELECT g.id, g.status, g.played_at, row_number() OVER (
+                                       PARTITION BY g.status, CASE WHEN g.status = 'LIVE' THEN g.id ELSE t.id END
+                                       ORDER BY (r.status = 'ACTIVE') DESC, r.round_number, r.id, p.board_number, g.id) AS place
+                              FROM game g
+                              LEFT JOIN tournament_pairing p ON p.id = g.tournament_pairing_id
+                              LEFT JOIN tournament_round r ON r.id = p.round_id
+                              LEFT JOIN tournament t ON t.id = r.tournament_id
+                             WHERE (g.white_id = :me OR g.black_id = :me)
+                               AND (g.status = 'LIVE' OR (g.status = 'SCHEDULED' AND t.status = 'ACTIVE'))) mine
+                         WHERE place = 1 ORDER BY (status = 'LIVE') DESC, played_at DESC, id LIMIT 6""")
                 .param("me", userId).query(Long.class).list());
     }
 
     @Transactional(readOnly = true)
     public List<GameView> allPending() {
-        return views(jdbc.sql("SELECT id FROM game WHERE status = 'PENDING' ORDER BY played_at").query(Long.class).list());
+        return views(jdbc.sql("SELECT id FROM game WHERE status = 'PENDING' ORDER BY played_at, id").query(Long.class).list());
     }
 
     // ------------------------------------------------------------------------------------------
@@ -500,13 +521,15 @@ public class GameService {
         if (game.status != GameStatus.LIVE) {
             throw new ChessException(ErrorCode.GAME_INVALID_STATE);
         }
-        // A claim the position can settle is checked against the position.
+        // A claim the position can settle is checked against the position. Without moves (only the clock was
+        // used) there is none, and the players' word counts as it does for a game registered afterwards.
         boolean verifiable = termination == Termination.CHECKMATE || termination == Termination.STALEMATE
                 || termination == Termination.INSUFFICIENT_MATERIAL;
         if (verifiable) {
             Optional<ParsedGame> played = replay(game);
-            boolean matches = played.isPresent() && played.get().termination().filter(t -> t == termination).isPresent()
-                    && played.get().boardOutcome().filter(r -> r == result).isPresent();
+            boolean matches = played.isEmpty() ? (termination == Termination.CHECKMATE) == (result != GameResult.DRAW)
+                    : played.get().termination().filter(t -> t == termination).isPresent()
+                            && played.get().boardOutcome().filter(r -> r == result).isPresent();
             if (!matches) {
                 throw new ChessException(ErrorCode.PGN_RESULT_MISMATCH,
                         "Stillingen på brettet stemmer ikke med resultatet du har oppgitt.");
@@ -727,8 +750,9 @@ public class GameService {
         }
     }
 
+    /** In the order asked for. */
     private List<GameView> views(List<Long> ids) {
-        return games.findAllById(ids).stream().sorted((a, b) -> a.playedAt.compareTo(b.playedAt)).map(this::view).toList();
+        return games.findAllById(ids).stream().sorted(java.util.Comparator.comparingInt(game -> ids.indexOf(game.id))).map(this::view).toList();
     }
 
     GameView view(Game game) {
@@ -758,7 +782,14 @@ public class GameService {
                 ChessRules.START_FEN.equals(game.initialFen) ? null : game.initialFen, game.currentFen, game.comment, game.playedAt, game.whiteRatingBefore, game.whiteRatingDelta,
                 game.blackRatingBefore, game.blackRatingDelta, game.pgn, moves,
                 game.correctedAt == null ? null : new GameView.Correction(game.correctionReason, players.get(game.correctedBy), game.correctedAt),
-                clock(game.id), opening(game.id));
+                clock(game.id), opening(game.id), tournament(game.tournamentPairingId));
+    }
+
+    private GameView.Tournament tournament(Long pairingId) {
+        return pairingId == null ? null : jdbc.sql("""
+                        SELECT t.id, t.name FROM tournament_pairing p JOIN tournament_round r ON r.id = p.round_id
+                          JOIN tournament t ON t.id = r.tournament_id WHERE p.id = ?""").param(pairingId)
+                .query((rs, row) -> new GameView.Tournament(rs.getLong(1), rs.getString(2))).optional().orElse(null);
     }
 
     /** Read separately: the opening columns are kept by OpeningClassifier, not by the entity. */

@@ -1,13 +1,17 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
+import { Faces } from '../components/Faces';
 import { FORMAT_PIECE, Poster } from '../components/Poster';
 import { Piece } from '../components/Pieces';
+import { TimePicker } from '../components/TimePicker';
 import { Button, Empty, ErrorNotice, LiveDot, Loading, PageTitle, PlayerBadge, PlayerStack, SectionTitle, SelectField, TextField } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
+import { toast } from '../lib/dialogs';
 import { CATEGORY_LABEL, categoryForTimeControl, DRAW_RESOLUTION_LABEL, formatDate, FORMAT_LABEL, TOURNAMENT_STATUS_LABEL } from '../lib/format';
+import { planText, suggestedFormat } from '../lib/tournamentPlan';
 import { useApi } from '../lib/useApi';
-import type { Category, Tournament, TournamentFormat, TournamentSummary } from '../lib/types';
+import type { Category, Tournament, TournamentFormat, TournamentSummary, User } from '../lib/types';
 
 const FORMAT_HELP: Record<TournamentFormat, string> = {
   ROUND_ROBIN: 'Alle møter alle én gang. Best for få spillere.',
@@ -23,10 +27,20 @@ function toLocalInput(date: Date): string {
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/** "Turnering 24. desember": a name nobody has to think of, until somebody wants to. */
+function defaultName(date: Date): string {
+  // A space that does not break keeps "24. desember" on one line.
+  return `Turnering ${new Intl.DateTimeFormat('nb-NO', { day: 'numeric', month: 'long' }).format(date).replace(/\s/g, '\u00a0')}`;
+}
+
+/** Who is here first, since that decides what suits; then the time, and the format with how long it takes. */
 function CreateTournament({ onCancel }: { onCancel: () => void }) {
   const navigate = useNavigate();
-  const [name, setName] = useState('');
-  const [format, setFormat] = useState<TournamentFormat>('ROUND_ROBIN');
+  const users = useApi<User[]>('/api/users');
+  const [name, setName] = useState(() => defaultName(new Date()));
+  const [players, setPlayers] = useState<number[]>([]);
+  // Follows the number of players until somebody picks one.
+  const [chosenFormat, setFormat] = useState<TournamentFormat | null>(null);
   const [timeControl, setTimeControl] = useState('10+5');
   const [category, setCategory] = useState<Category>('RAPID');
   const [drawResolution, setDrawResolution] = useState('BLITZ_PLAYOFF');
@@ -34,11 +48,20 @@ function CreateTournament({ onCancel }: { onCancel: () => void }) {
   const [startsAt, setStartsAt] = useState(toLocalInput(new Date()));
   const [endsAt, setEndsAt] = useState(toLocalInput(new Date(Date.now() + 2 * 3600_000)));
   const [error, setError] = useState<ApiError | null>(null);
+  const [busy, setBusy] = useState(false);
+  const sending = useRef(false);
+  const everyone = (users.data ?? []).filter((u) => u.enabled !== false);
+  const suggested = suggestedFormat(players.length || 4);
+  const format = chosenFormat ?? suggested;
   const derived = timeControl.trim() ? categoryForTimeControl(timeControl) : null;
   const knockout = format === 'SINGLE_ELIMINATION' || format === 'DOUBLE_ELIMINATION';
+  const swissRounds = format === 'SWISS' && rounds ? Number(rounds) : undefined;
 
   async function submit(event: FormEvent) {
     event.preventDefault();
+    if (sending.current) return; // a double tap is one tournament
+    sending.current = true;
+    setBusy(true);
     setError(null);
     try {
       const created = await api.post<Tournament>('/api/tournaments', {
@@ -47,40 +70,60 @@ function CreateTournament({ onCancel }: { onCancel: () => void }) {
         category: derived ?? category,
         timeControl: timeControl.trim() || undefined,
         drawResolution: knockout ? drawResolution : undefined,
-        rounds: format === 'SWISS' && rounds ? Number(rounds) : undefined,
+        rounds: swissRounds,
         startsAt: format === 'ARENA' ? new Date(startsAt).toISOString() : undefined,
         endsAt: format === 'ARENA' ? new Date(endsAt).toISOString() : undefined,
       });
+      // The tournament exists now, so whatever happens to the sign-ups, its page is the place to be.
+      let left = 0;
+      for (const userId of players) {
+        await api.post(`/api/tournaments/${created.id}/participants`, { userId }).catch(() => { left++; });
+      }
+      if (left > 0) toast(left === 1 ? 'Én spiller ble ikke lagt til. Prøv igjen her' : `${left} spillere ble ikke lagt til. Prøv igjen her`, 'plain');
       navigate(`/tournaments/${created.id}`);
     } catch (e) {
       setError(e as ApiError);
+      sending.current = false;
+      setBusy(false);
     }
   }
 
   return (
-    <form onSubmit={submit} className="rise panel flex flex-col gap-5 p-6" noValidate>
-      <h2 className="text-2xl">Ny turnering</h2>
+    <form onSubmit={submit} className="rise panel flex flex-col gap-7 p-5 sm:p-7" noValidate>
+      <h2 className="text-3xl">Ny turnering</h2>
       <TextField label="Navn" value={name} onChange={(e) => setName(e.target.value)} placeholder="Julecupen 2026" required error={error?.fieldErrors.name} />
+      <div>
+        <div className="mb-2.5 flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-lg">Hvem er med?</h3>
+          {everyone.length > 1 && (
+            <Button variant="quiet" onClick={() => setPlayers(players.length === everyone.length ? [] : everyone.map((u) => u.id))}>{players.length === everyone.length ? 'Velg ingen' : 'Velg alle'}</Button>
+          )}
+        </div>
+        <Faces label="Hvem er med?" players={everyone} chosen={(id) => players.includes(id)} onPick={(id) => setPlayers(players.includes(id) ? players.filter((p) => p !== id) : [...players, id])} />
+        <p className="mt-2.5 text-sm text-sage">Flere kan melde seg på helt til turneringen starter.</p>
+      </div>
+      <TimePicker value={timeControl} onChange={setTimeControl} name="tournament-time" legend="Tid per spiller" />
+      {!derived && (
+        <SelectField label="Kategori" value={category} onChange={(e) => setCategory(e.target.value as Category)}>
+          {(['BLITZ', 'RAPID', 'CLASSICAL'] as Category[]).map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
+        </SelectField>
+      )}
       <fieldset>
-        <legend className="mb-2 font-bold">Format</legend>
+        <legend className="mb-2 font-bold">Hvordan skal dere spille?</legend>
         <div className="grid gap-2.5 sm:grid-cols-2">
           {(Object.keys(FORMAT_LABEL) as TournamentFormat[]).map((f) => (
             <label key={f} data-press className={`press flex gap-3 rounded-xl p-3 has-focus-visible:outline-3 has-focus-visible:outline-offset-3 has-focus-visible:outline-brass ${format === f ? 'bg-raise-2 shadow-[inset_0_0_0_2.5px_var(--color-brass)]' : 'bg-raise/60 hover:bg-raise'}`}>
               <input type="radio" name="format" value={f} checked={format === f} onChange={() => setFormat(f)} aria-label={FORMAT_LABEL[f]} className="sr-only" />
               <Piece code={FORMAT_PIECE[f]} className="h-11 w-11 shrink-0" />
-              <span><span className="block font-bold">{FORMAT_LABEL[f]}</span><span className="text-sm leading-snug text-sage">{FORMAT_HELP[f]}</span></span>
+              <span>
+                <span className="block font-bold">{FORMAT_LABEL[f]}</span>
+                {players.length > 1 && f === suggested && <span className="my-0.5 inline-block rounded-full bg-brass px-2.5 text-sm font-bold text-ink">Passer for {players.length}</span>}
+                <span className="block text-sm leading-snug text-sage">{FORMAT_HELP[f]}</span>
+              </span>
             </label>
           ))}
         </div>
       </fieldset>
-      <div className="grid gap-4 sm:grid-cols-2">
-        <TextField label="Tidskontroll" value={timeControl} onChange={(e) => setTimeControl(e.target.value)} hint={derived ? `Teller som ${CATEGORY_LABEL[derived].toLowerCase()}.` : 'Tomt betyr uten klokke.'} />
-        {!derived && (
-          <SelectField label="Kategori" value={category} onChange={(e) => setCategory(e.target.value as Category)}>
-            {(['BLITZ', 'RAPID', 'CLASSICAL'] as Category[]).map((c) => <option key={c} value={c}>{CATEGORY_LABEL[c]}</option>)}
-          </SelectField>
-        )}
-      </div>
       {knockout && (
         <SelectField label="Hvis et parti ender remis" value={drawResolution} onChange={(e) => setDrawResolution(e.target.value)}>
           {Object.entries(DRAW_RESOLUTION_LABEL).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
@@ -94,9 +137,12 @@ function CreateTournament({ onCancel }: { onCancel: () => void }) {
         </div>
       )}
       <ErrorNotice error={error} />
-      <div className="flex flex-wrap gap-3">
-        <Button type="submit" variant="primary" disabled={!name.trim()}>Opprett turnering</Button>
-        <Button variant="quiet" onClick={onCancel}>Avbryt</Button>
+      <div>
+        {players.length > 1 && <p className="mb-3 text-lg font-bold">{planText(format, players.length, timeControl, swissRounds)}</p>}
+        <div className="flex flex-wrap gap-3">
+          <Button type="submit" variant="primary" size="lg" className="max-sm:w-full" disabled={!name.trim() || busy || (!!timeControl.trim() && !derived)}>{busy ? 'Oppretter …' : 'Opprett turnering'}</Button>
+          <Button variant="quiet" className="max-sm:w-full sm:min-h-14" onClick={onCancel}>Avbryt</Button>
+        </div>
       </div>
     </form>
   );

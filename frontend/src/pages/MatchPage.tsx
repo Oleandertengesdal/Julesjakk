@@ -7,8 +7,8 @@ import { Live } from '../components/match/Live';
 import { Recap } from '../components/match/Recap';
 import { MatchupCard } from '../components/MatchupCard';
 import { canRematch, Rematch } from '../components/Rematch';
-import { ResultPicker } from '../components/ResultPicker';
-import { Button, Delta, ErrorNotice, LiveDot, Loading, PlayerBadge } from '../components/ui';
+import { PlayButtons } from '../components/NextGame';
+import { Button, Delta, ErrorNotice, LinkButton, LiveDot, Loading, PlayerBadge } from '../components/ui';
 import { api, ApiError } from '../lib/api';
 import { useAuth } from '../lib/auth';
 import { promptDialog, toast } from '../lib/dialogs';
@@ -16,7 +16,7 @@ import { CATEGORY_LABEL, formatDateTime, formatTimeControl, resultMark, STATUS_L
 import { useResync, useTopic } from '../lib/live';
 import { openingPath, openingTitle, variationName } from '../lib/openings';
 import { pendingGamesChanged } from '../lib/pending';
-import type { Game, GameResult, Matchup } from '../lib/types';
+import type { Game, Matchup } from '../lib/types';
 import { useApi } from '../lib/useApi';
 
 const REVIEWABLE: Game['status'][] = ['FINISHED', 'PENDING', 'REJECTED', 'ABORTED', 'ANNULLED'];
@@ -55,6 +55,9 @@ export default function MatchPage() {
       {live && <Live key={`live-${game.id}`} game={game} canAct={canAct} engineAllowed={!isPlayer} viewerIsBlack={game.black.id === user.id}
         onChange={setGame} onConflict={() => void reload()} />}
       {game.status === 'PENDING' && <Pending game={game} userId={user.id} isAdmin={isAdmin} canAct={canAct} onChange={setGame} />}
+      {game.tournament && !live && game.status !== 'SCHEDULED' && (
+        <div className="-mt-2 flex justify-center"><LinkButton to={`/tournaments/${game.tournament.id}`} variant="primary" size="lg">Tilbake til {game.tournament.name}</LinkButton></div>
+      )}
       {canAct && canRematch(game) && <Rematch key={`omkamp-${game.id}`} game={game} />}
       {REVIEWABLE.includes(game.status) && game.plyCount > 0 && <Recap key={`recap-${game.id}`} game={game} canSave={canAct} />}
       {isAdmin && (live || game.status === 'SCHEDULED') && <FeatureToggle game={game} onChange={setGame} />}
@@ -72,6 +75,7 @@ function Facts({ game }: { game: Game }) {
     <>
       <span>{CATEGORY_LABEL[game.category]}{game.timeControl ? ` ${formatTimeControl(game.timeControl)}` : ''}</span>
       {!game.rated && <span>Uratet</span>}
+      {game.tournament && <Link viewTransition to={`/tournaments/${game.tournament.id}`} className="font-bold text-brass underline decoration-brass/40 decoration-2 underline-offset-4 hover:decoration-brass">{game.tournament.name}</Link>}
       {stage && <span className="font-bold text-brass">{stage}</span>}
     </>
   );
@@ -83,7 +87,7 @@ function LiveHeader({ game }: { game: Game }) {
     <header className="-mb-4 flex flex-wrap items-center gap-x-4 gap-y-1">
       <LiveDot />
       <h1 className="text-xl sm:text-3xl">{game.white.displayName} <span className="text-sage">mot</span> {game.black.displayName}</h1>
-      <p className="flex gap-4 text-sage"><Facts game={game} /></p>
+      <p className="flex flex-wrap gap-x-4 text-sage"><Facts game={game} /></p>
     </header>
   );
 }
@@ -153,37 +157,11 @@ function Preview({ gameId, version }: { gameId: number; version: string }) {
 
 function Scheduled({ game, canAct, onChange }: { game: Game; canAct: boolean; onChange: (g: Game) => void }) {
   const preview = useApi<Matchup>(`/api/games/${game.id}/preview`);
-  const [error, setError] = useState<ApiError | null>(null);
-  const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<GameResult | ''>('');
-
-  async function act(path: string, body: object = {}) {
-    setBusy(true);
-    setError(null);
-    try {
-      onChange(await api.post<Game>(`/api/games/${game.id}/${path}`, body));
-    } catch (e) {
-      setError(e as ApiError);
-    } finally {
-      setBusy(false);
-    }
-  }
-
   return (
-    <div className="grid grid-cols-[minmax(0,1fr)] items-start gap-6 lg:grid-cols-2">
+    <div className="flex flex-col gap-6">
       {canAct ? (
-        <section className="flex flex-col gap-6">
-          <div className="panel p-6">
-            <h2 className="text-2xl">Spill partiet her</h2>
-            <p className="mt-1 text-sage">Før inn trekkene mens dere spiller, eller bruk telefonen som sjakkur. Resten av familien følger med på TV-en.</p>
-            <Button variant="primary" size="lg" className="mt-4" disabled={busy} onClick={() => void act('start')}>Start partiet</Button>
-          </div>
-          <div className="panel flex flex-col gap-4 p-6">
-            <h2 className="text-2xl">Allerede spilt?</h2>
-            <ResultPicker name="report" value={result} onChange={setResult} whiteName={game.white.displayName} blackName={game.black.displayName} />
-            <div><Button disabled={busy || !result} onClick={() => void act('report', { result })}>Registrer resultatet</Button></div>
-          </div>
-          <ErrorNotice error={error} />
+        <section aria-label="Spill partiet" className="panel p-5 sm:p-6">
+          <PlayButtons game={game} onChange={onChange} />
         </section>
       ) : (
         <p className="text-sage">Partiet er ikke spilt ennå.</p>

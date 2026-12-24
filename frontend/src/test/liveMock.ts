@@ -7,6 +7,8 @@ import { useEffect, useRef } from 'react';
 const listeners = new Map<string, Set<(body: unknown) => void>>();
 const resyncListeners = new Set<() => void>();
 
+export const ANY_GAME = '/topic/games/0';
+
 export function useResync(onResync: () => void): void {
   const handler = useRef(onResync);
   handler.current = onResync;

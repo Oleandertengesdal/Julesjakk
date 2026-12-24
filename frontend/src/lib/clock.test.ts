@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkFlag, formatClock, fromServer, needsSide, newClock, pause, press, remainingFromView, restore, resume, resync, snapshot, start, timeLeft } from './clock';
+import { checkFlag, formatClock, fromServer, needsSide, newClock, pause, press, remainingFromView, restore, resume, resync, snapshot, start, takeBack, timeLeft } from './clock';
 
 const FIVE_MIN = 300_000;
 
@@ -24,9 +24,10 @@ describe('a chess clock', () => {
     expect(start(newClock(FIVE_MIN, 0), 0).running).toBe('WHITE');
   });
 
-  it('ignores White pressing before the game has started', () => {
-    const c = newClock(FIVE_MIN, 3000);
-    expect(press(c, 'WHITE', 1000)).toBe(c);
+  it('starts White\'s clock whoever presses first: White always moves first', () => {
+    const c = press(newClock(FIVE_MIN, 3000), 'WHITE', 1000);
+    expect(c.running).toBe('WHITE');
+    expect(timeLeft(c, 'WHITE', 1000)).toBe(FIVE_MIN);
   });
 
   it('takes the thinking time from the player who presses, adds the increment and hands over', () => {
@@ -49,7 +50,6 @@ describe('a chess clock', () => {
     c = pause(c, 10_000);
     expect(c.running).toBeNull();
     expect(timeLeft(c, 'WHITE', 60_000)).toBe(FIVE_MIN - 10_000);
-    expect(press(c, 'WHITE', 61_000)).toBe(c);
     c = resume(c, 70_000);
     expect(c.running).toBe('WHITE');
     expect(timeLeft(c, 'WHITE', 75_000)).toBe(FIVE_MIN - 15_000);
@@ -122,10 +122,25 @@ describe('a chess clock', () => {
     expect(needsSide(c)).toBe(false);
   });
 
-  it('a clock paused here can only be carried on with the resume button', () => {
-    const c = pause(start(newClock(FIVE_MIN, 0), 0), 10_000);
+  it('carries on from a pause when either player presses, with the same player to move', () => {
+    const c = pause(start(newClock(FIVE_MIN, 3000), 0), 10_000);
     expect(needsSide(c)).toBe(false);
-    expect(press(c, 'BLACK', 11_000)).toBe(c);
+    for (const side of ['WHITE', 'BLACK'] as const) {
+      const on = press(c, side, 60_000);
+      expect(on.running).toBe('WHITE');
+      expect(on.paused).toBeNull();
+      expect(timeLeft(on, 'WHITE', 60_000)).toBe(FIVE_MIN - 10_000);
+    }
+  });
+
+  it('takes back a press as if it never happened: the time kept running for the player who pressed', () => {
+    const before = start(newClock(FIVE_MIN, 3000), 0);
+    const pressed = press(before, 'WHITE', 10_000);
+    const c = takeBack(before, pressed);
+    expect(c.running).toBe('WHITE');
+    expect(timeLeft(c, 'WHITE', 14_000)).toBe(FIVE_MIN - 14_000);   // no increment, and no free time
+    expect(timeLeft(c, 'BLACK', 14_000)).toBe(FIVE_MIN);
+    expect(c.sequence).toBe(pressed.sequence + 1);                  // newer than the press, so the server takes it
   });
 
   it('counts a new sync without changing the time, so a late copy of an earlier send is refused', () => {

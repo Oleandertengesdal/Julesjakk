@@ -24,7 +24,7 @@ public final class TournamentViews {
 
     @JsonInclude(JsonInclude.Include.NON_NULL)
     public record GameSummary(long id, String status, String result, String stage, String category, boolean rated,
-                              UserRef white, UserRef black, Instant playedAt) {
+                              UserRef white, UserRef black, Instant playedAt, String timeControl, UserRef registeredBy) {
     }
 
     /** {@code walkover}: decided without a game because a player had left; {@code result} is UNPLAYED when both had. */

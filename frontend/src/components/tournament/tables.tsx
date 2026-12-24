@@ -1,5 +1,5 @@
 import { Flame } from 'lucide-react';
-import { Fragment } from 'react';
+import { Fragment, type ReactNode } from 'react';
 import { Link } from 'react-router';
 import { scoreText } from '../../lib/format';
 import { pairingLabel } from '../../lib/pairing';
@@ -154,7 +154,7 @@ export function Crosstable({ tournament }: { tournament: Tournament }) {
 }
 
 /** Two players at a board, with how it stands between them. */
-export function PairingCard({ pairing: p }: { pairing: Pairing }) {
+export function PairingCard({ pairing: p, action }: { pairing: Pairing; /** Under the two players, for whoever runs the tournament. */ action?: ReactNode }) {
   if (p.bye || !p.white || !p.black) {
     return (
       <div className="well flex min-h-21 items-center gap-3 px-5 text-sage">
@@ -185,10 +185,14 @@ export function PairingCard({ pairing: p }: { pairing: Pairing }) {
       {side(p.black, true)}
     </>
   );
-  const box = 'panel grid min-h-21 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]';
-  return game && !p.walkover
-    ? <Link viewTransition to={`/matches/${game.id}`} className={`press ${box} hover:bg-raise ${live ? 'shadow-[inset_0_0_0_2.5px_var(--color-berry)]' : ''}`}>{content}</Link>
-    : <div className={box}>{content}</div>;
+  const box = 'grid min-h-21 grid-cols-[minmax(0,1fr)_auto] items-center gap-x-3 gap-y-1.5 px-4 py-3 sm:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]';
+  if (!game || p.walkover) return <div className={`panel ${box}`}>{content}</div>;
+  return (
+    <div className={`panel overflow-hidden ${live ? 'shadow-[inset_0_0_0_2.5px_var(--color-berry)]' : ''}`}>
+      <Link viewTransition to={`/matches/${game.id}`} className={`press ${box} hover:bg-raise`}>{content}</Link>
+      {action}
+    </div>
+  );
 }
 
 /** Everything played before the round that is on now. */

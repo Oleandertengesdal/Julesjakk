@@ -2,7 +2,7 @@ import { House, ListOrdered, LogOut, Menu, Plus, Settings, Trophy, Tv, Users, Bo
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useLocation, useNavigate } from 'react-router';
 import { useAuth } from '../lib/auth';
-import { useResync } from '../lib/live';
+import { ANY_GAME, useResync, useTopic } from '../lib/live';
 import { onPendingGamesChanged } from '../lib/pending';
 import type { Game } from '../lib/types';
 import { useApi } from '../lib/useApi';
@@ -103,6 +103,7 @@ export function Layout() {
   // The count follows confirmations made on any page, and catches up after the phone was away.
   useEffect(() => onPendingGamesChanged(() => void recount()), [recount]);
   useResync(() => void recount());
+  useTopic(user ? ANY_GAME : null, () => void recount());
 
   async function signOut() {
     setMenuOpen(false);

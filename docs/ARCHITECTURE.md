@@ -162,11 +162,13 @@ sequenceDiagram
 - **Topics:**
   - `/topic/games/{id}`: a game page;
   - `/topic/tv`: what TV mode should show;
-  - `/topic/tournaments/{id}`: standings and pairings.
+  - `/topic/tournaments/{id}`: standings and pairings;
+  - `/topic/games/0`: a short notice when any game starts, ends or is confirmed. No game has id 0. Open pages
+    use it to fetch what is waiting for their own user (`/api/games/pending`, `/api/games/next`).
 - **After commit only.** A change that rolls back is never broadcast.
 - **One background thread.** The request does not wait for broadcasting, and updates for a game
   arrive in the order they happened.
-- **Messages are complete views, not diffs.** A client that missed one message is still correct after the next.
+- **Messages are complete views, not diffs** (except the notices on `/topic/games/0`). A client that missed one message is still correct after the next.
 - **Authentication.** The browser's STOMP CONNECT frame carries `Authorization: Bearer <access token>`.
   The handshake itself is allowed only from configured origins.
 - **Reconnects.** The client reconnects every 3 seconds after a drop and subscribes again. Heartbeats
@@ -338,7 +340,19 @@ page and on the TV.
 - **Starting over.** When a tournament game is aborted or its result rejected, its clock is deleted
   together with its moves, so the replay starts with full time.
 - **Increment.** Fischer increment, added to a player's time when they press after their move.
-  Black's first press starts White's clock, as on a physical clock.
+- **A press counts when the finger lands** (`pointerdown`), not on `click`. A browser makes no click when the
+  finger slides a little or another finger is resting on the screen, which is how people hit a clock. Clicks
+  are used only for the keyboard and screen readers. The same half twice within 0.3 s is one hand. Scrolling,
+  zooming, pull-to-refresh and long-press menus are off on the clock face.
+- **What a press means.** The first one, on either half, starts White's clock. During a pause, a press on
+  either half carries on with the same player to move. A press by the player who is not to move does nothing,
+  and says whose turn it is. "Angre" takes back the last press as if it had never happened: the time since
+  then has run for the player who pressed.
+- **Two phones on one game** show the same clock: a snapshot from the other phone with a higher `sequence`
+  replaces this one's. A game that is ended elsewhere closes the clock.
+- **Ending the game from the clock.** "Ferdig" stops the clock and asks who won. With no moves entered there
+  is no position to check a claim of checkmate or stalemate against, so the players' word counts, as it does
+  for a game registered afterwards; when moves were entered, the position decides.
 
 ## Elo ratings
 

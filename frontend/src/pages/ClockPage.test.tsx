@@ -3,8 +3,12 @@ import { MemoryRouter, Route, Routes } from 'react-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { api, ApiError } from '../lib/api';
 import type { Game } from '../lib/types';
+import { DialogHost, ToastHost } from '../components/Dialogs';
 import { makeGame } from '../test/fixtures';
+import { emit, resync } from '../test/liveMock';
 import ClockPage from './ClockPage';
+
+vi.mock('../lib/live', () => import('../test/liveMock'));
 
 function liveGame(extra: Partial<Game> = {}): Game {
   return makeGame({ status: 'LIVE', result: undefined, termination: undefined, timeControl: '5+3', whiteRatingDelta: undefined,
@@ -19,6 +23,8 @@ async function renderClock(game: Game) {
         <Route path="/matches/:id/klokke" element={<ClockPage />} />
         <Route path="/matches/:id" element={<p>Partisiden</p>} />
       </Routes>
+      <DialogHost />
+      <ToastHost />
     </MemoryRouter>,
   );
   await act(async () => { await Promise.resolve(); });
@@ -53,7 +59,7 @@ describe('ClockPage', () => {
     await renderClock(liveGame());
     expect(screen.getByRole('button', { name: /Kari.*5:00/ })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: /Ola.*5:00/ })).toBeInTheDocument();
-    expect(screen.getByText(/Svart trykker for å starte/)).toBeInTheDocument();
+    expect(screen.getByText(/Trykk hvor som helst for å starte/)).toBeInTheDocument();
   });
 
   it('starts when Black presses, hands over on every press and reports each change to the server', async () => {
@@ -200,7 +206,7 @@ describe('ClockPage', () => {
     await renderClock(liveGame({ clock: { initialMs: 300_000, incrementMs: 3000, whiteMs: 200_000, blackMs: 250_000, running: null,
       sequence: 9, updatedAt: '2026-12-24T17:00:00.000Z', serverNow: '2026-12-24T17:05:00.000Z' } }));
     expect(screen.queryByRole('button', { name: 'Fortsett' })).toBeNull();
-    expect(screen.getByText(/trykker på sin side/)).toBeInTheDocument();
+    expect(screen.getAllByText('Trykk her hvis du nettopp trakk')).toHaveLength(2);
     fireEvent.click(screen.getByRole('button', { name: /Kari/ }));     // White has just moved
     await flush();
     expect(put).toHaveBeenLastCalledWith('/api/games/17/clock', expect.objectContaining({ running: 'BLACK', sequence: 10 }), NO_WAIT);
@@ -236,7 +242,7 @@ describe('ClockPage', () => {
       blackMs: 20_000, running: 'WHITE', since: Date.now(), paused: null, flagged: null, started: true, sequence: 40 } }));
     await renderClock(liveGame({ playedAt: '2026-12-24T17:55:00Z' }));
     expect(screen.getByRole('button', { name: /Kari.*5:00/ })).toBeInTheDocument();
-    expect(screen.getByText(/Svart trykker for å starte/)).toBeInTheDocument();
+    expect(screen.getByText(/Trykk hvor som helst for å starte/)).toBeInTheDocument();
   });
 
   it('forgets its saved copy once the game is over', async () => {
@@ -263,7 +269,7 @@ describe('ClockPage', () => {
   it('explains when the game has no clock', async () => {
     await renderClock(liveGame({ timeControl: undefined }));
     expect(screen.getByText(/har ingen tidskontroll/)).toBeInTheDocument();
-    await renderClock(makeGame());
+    await renderClock(makeGame({ status: 'SCHEDULED' }));
     expect(screen.getAllByText(/ikke i gang/).length).toBeGreaterThan(0);
   });
 
@@ -273,5 +279,197 @@ describe('ClockPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Bytt side' }));
     const after = screen.getAllByRole('button', { name: /Kari|Ola/ }).map((b) => b.getAttribute('aria-label'));
     expect(after).toEqual([...before].reverse());
+  });
+});
+
+const half = (name: string) => screen.getByRole('button', { name: new RegExp(`^${name},`) });
+const running = () => ['Kari', 'Ola'].find((name) => half(name).getAttribute('aria-label')!.includes('klokken går'));
+
+describe('a finger on the clock', () => {
+  beforeEach(() => { vi.spyOn(api, 'put').mockResolvedValue({}); });
+
+  it('counts the moment it lands, also when it slides or another finger is down so the browser never makes a click of it', async () => {
+    await renderClock(liveGame());
+    fireEvent.pointerDown(half('Ola'), { pointerType: 'touch', pointerId: 1 });
+    expect(running()).toBe('Kari');
+    advance(1000);
+    fireEvent.pointerDown(half('Kari'), { pointerType: 'touch', pointerId: 2 });   // no pointerup, no click
+    expect(running()).toBe('Ola');
+    advance(1000);
+    fireEvent.pointerDown(half('Ola'), { pointerType: 'touch', pointerId: 3 });
+    expect(running()).toBe('Kari');
+  });
+
+  it('is one press, not two, when the browser does send a click afterwards', async () => {
+    await renderClock(liveGame());
+    fireEvent.click(screen.getByRole('button', { name: 'Start klokken' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    advance(1000);
+    // A press on Kari's half carries on from the pause; its click must not also end her turn.
+    fireEvent.pointerDown(half('Kari'), { pointerType: 'touch' });
+    advance(600);
+    fireEvent.click(half('Kari'), { detail: 1 });
+    expect(running()).toBe('Kari');
+  });
+
+  it('does not count the edge of a hand as a second press', async () => {
+    await renderClock(liveGame());
+    fireEvent.pointerDown(half('Kari'), { pointerType: 'touch', pointerId: 1 });   // starts White's clock
+    advance(100);
+    fireEvent.pointerDown(half('Kari'), { pointerType: 'touch', pointerId: 2 });
+    expect(running()).toBe('Kari');
+    advance(400);
+    fireEvent.pointerDown(half('Kari'), { pointerType: 'touch', pointerId: 3 });
+    expect(running()).toBe('Ola');
+  });
+
+  it('ignores the right mouse button, and opens no menu on a long press', async () => {
+    await renderClock(liveGame());
+    fireEvent.pointerDown(half('Kari'), { pointerType: 'mouse', button: 2 });
+    expect(running()).toBeUndefined();
+    expect(fireEvent.contextMenu(half('Kari'))).toBe(false);
+  });
+
+  it('starts from either half, and says so on both', async () => {
+    await renderClock(liveGame());
+    expect(screen.getAllByText('Trykk for å starte')).toHaveLength(2);
+    fireEvent.pointerDown(half('Kari'));
+    expect(running()).toBe('Kari');
+    expect(screen.getByText('Trykk når du har trukket')).toBeInTheDocument();
+  });
+
+  it('says whose turn it is when the wrong half is pressed, and buzzes only for a press that counts', async () => {
+    const vibrate = vi.fn();
+    Object.defineProperty(navigator, 'vibrate', { value: vibrate, configurable: true });
+    await renderClock(liveGame());
+    fireEvent.pointerDown(half('Ola'));
+    expect(vibrate).toHaveBeenCalledTimes(1);
+    advance(1000);
+    fireEvent.pointerDown(half('Ola'));
+    expect(vibrate).toHaveBeenCalledTimes(1);
+    expect(running()).toBe('Kari');
+    expect(screen.getByRole('status')).toHaveTextContent('Det er Kari sin tur');
+    advance(3000);
+    expect(screen.getByRole('status')).not.toHaveTextContent('sin tur');
+    Reflect.deleteProperty(navigator, 'vibrate');
+  });
+
+  it('carries on from a pause with a press anywhere', async () => {
+    await renderClock(liveGame());
+    fireEvent.pointerDown(half('Ola'));
+    advance(5000);
+    fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+    advance(60_000);
+    expect(screen.getAllByText('Pause. Trykk for å fortsette')).toHaveLength(2);
+    fireEvent.pointerDown(half('Ola'));
+    expect(running()).toBe('Kari');
+    expect(half('Kari')).toHaveAccessibleName(/4:55/);
+  });
+
+  it('can take back a press made by mistake', async () => {
+    await renderClock(liveGame());
+    fireEvent.pointerDown(half('Ola'));
+    expect(screen.getByRole('button', { name: 'Angre trykket' })).toBeDisabled();
+    advance(10_000);
+    fireEvent.pointerDown(half('Kari'));
+    advance(4000);
+    fireEvent.click(screen.getByRole('button', { name: 'Angre trykket' }));
+    expect(running()).toBe('Kari');
+    expect(half('Kari')).toHaveAccessibleName(/4:46/);
+    expect(half('Ola')).toHaveAccessibleName(/5:00/);
+    expect(screen.getByRole('button', { name: 'Angre trykket' })).toBeDisabled();
+  });
+});
+
+describe('ending the game from the clock', () => {
+  it('stops the clock, asks who won and goes to the game', async () => {
+    const put = vi.spyOn(api, 'put').mockResolvedValue({});
+    const post = vi.spyOn(api, 'post').mockResolvedValue(liveGame({ status: 'PENDING', result: 'WHITE_WIN' }));
+    await renderClock(liveGame());
+    fireEvent.pointerDown(half('Ola'));
+    advance(5000);
+    fireEvent.click(screen.getByRole('button', { name: 'Ferdig' }));
+    await flush();
+    expect(put).toHaveBeenLastCalledWith('/api/games/17/clock', expect.objectContaining({ running: null, paused: 'WHITE' }), NO_WAIT);
+    expect(screen.getByRole('dialog', { name: 'Hvem vant?' })).toBeInTheDocument();
+    fireEvent.click(screen.getByLabelText('Hvit vant'));
+    fireEvent.click(screen.getByLabelText('Sjakkmatt'));
+    fireEvent.click(screen.getByRole('button', { name: 'Registrer resultatet' }));
+    await flush();
+    expect(post).toHaveBeenCalledWith('/api/games/17/finish', { result: 'WHITE_WIN', termination: 'CHECKMATE' });
+    expect(screen.getByText('Partisiden')).toBeInTheDocument();
+    expect(localStorage.getItem(SAVED)).toBeNull();
+  });
+
+  it('carries on where it was when they play on after all', async () => {
+    vi.spyOn(api, 'put').mockResolvedValue({});
+    await renderClock(liveGame());
+    fireEvent.pointerDown(half('Ola'));
+    advance(5000);
+    fireEvent.click(screen.getByRole('button', { name: 'Ferdig' }));
+    advance(20_000);
+    fireEvent.click(screen.getByRole('button', { name: 'Spill videre' }));
+    expect(running()).toBe('Kari');
+    expect(half('Kari')).toHaveAccessibleName(/4:55/);
+  });
+
+  it('does not close again when "Ferdig" is tapped twice, but does on a later tap beside it', async () => {
+    vi.spyOn(api, 'put').mockResolvedValue({});
+    await renderClock(liveGame());
+    fireEvent.pointerDown(half('Ola'));
+    fireEvent.click(screen.getByRole('button', { name: 'Ferdig' }));
+    advance(150);
+    fireEvent.click(screen.getByTestId('veil'));
+    expect(screen.getByRole('dialog')).toBeInTheDocument();
+    advance(1000);
+    fireEvent.click(screen.getByTestId('veil'));
+    expect(screen.queryByRole('dialog')).toBeNull();
+    expect(running()).toBe('Kari');
+  });
+
+  it('can register something else than the flag when the time is up', async () => {
+    vi.spyOn(api, 'put').mockResolvedValue({});
+    await renderClock(liveGame({ timeControl: '1+0' }));
+    fireEvent.pointerDown(half('Ola'));
+    advance(61_000);
+    fireEvent.click(screen.getByRole('button', { name: 'Et annet resultat' }));
+    expect(screen.getByRole('dialog', { name: 'Hvem vant?' })).toBeInTheDocument();
+  });
+});
+
+describe('a clock that is not alone', () => {
+  const clock = (extra: object) => ({ initialMs: 300_000, incrementMs: 3000, whiteMs: 200_000, blackMs: 250_000, running: 'BLACK' as const,
+    sequence: 9, updatedAt: '2026-12-24T18:00:00.000Z', serverNow: '2026-12-24T18:00:00.000Z', ...extra });
+
+  it('follows a second phone on the same game', async () => {
+    await renderClock(liveGame({ clock: clock({}) }));
+    act(() => emit('/topic/games/17', { type: 'game', game: liveGame({ clock: clock({ running: 'WHITE', blackMs: 240_000, sequence: 10 }) }) }));
+    expect(running()).toBe('Kari');
+    expect(half('Ola')).toHaveAccessibleName(/4:00/);
+  });
+
+  it('does not let its own echo from the server undo a newer press', async () => {
+    vi.spyOn(api, 'put').mockResolvedValue({});
+    await renderClock(liveGame({ clock: clock({}) }));
+    fireEvent.pointerDown(half('Ola'));
+    act(() => emit('/topic/games/17', { type: 'game', game: liveGame({ clock: clock({}) }) }));
+    expect(running()).toBe('Kari');
+  });
+
+  it('stops when the game is registered as over somewhere else', async () => {
+    await renderClock(liveGame({ clock: clock({}) }));
+    act(() => emit('/topic/games/17', { type: 'game', game: liveGame({ status: 'PENDING', result: 'DRAW' }) }));
+    expect(screen.getByText(/Partiet er ferdig/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Til partiet' })).toHaveAttribute('href', '/matches/17');
+  });
+
+  it('keeps going when the connection drops while it is running', async () => {
+    await renderClock(liveGame({ clock: clock({}) }));
+    vi.spyOn(api, 'get').mockRejectedValue(new ApiError(0, 'CHESS-CLIENT-001', 'Får ikke kontakt', null));
+    act(() => resync());
+    expect(running()).toBe('Ola');
+    await flush();
+    expect(running()).toBe('Ola');
+    expect(screen.queryByText('Får ikke kontakt')).toBeNull();
   });
 });

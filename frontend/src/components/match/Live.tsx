@@ -1,24 +1,21 @@
-import { FlipVertical2, Timer, Undo2 } from 'lucide-react';
-import { useState } from 'react';
+import { Flag, FlipVertical2, Timer, Undo2, type LucideIcon } from 'lucide-react';
+import { useState, type ButtonHTMLAttributes } from 'react';
+import { Link } from 'react-router';
 import { Chess, type Square } from 'chess.js';
 import { useEngineLines } from '../../analysis/useEngineLines';
 import { api, ApiError } from '../../lib/api';
 import { confirmDialog } from '../../lib/dialogs';
 import { START_FEN } from '../../lib/chess';
-import { TERMINATION_LABEL } from '../../lib/format';
-import type { Game, GameResult, Termination } from '../../lib/types';
+import type { Game } from '../../lib/types';
 import { useMoveEntry } from '../../lib/useMoveEntry';
 import { Board } from '../Board';
 import { lineArrows } from '../EnginePanel';
 import { EvalBar } from '../EvalBar';
 import { Piece, type PieceCode } from '../Pieces';
-import { ResultPicker } from '../ResultPicker';
-import { Button, ErrorNotice, LinkButton, SelectField } from '../ui';
+import { ResultSheet } from '../ResultSheet';
+import { Button, ErrorNotice } from '../ui';
 import { BoardFrame, EngineBox, MoveList, PlayerStrip, SoundToggle } from './parts';
 
-const WIN_ENDINGS: Termination[] = ['RESIGNATION', 'TIMEOUT'];
-// A flag against a lone king (or similar) is a draw, hence TIMEOUT among the draws.
-const DRAW_ENDINGS: Termination[] = ['AGREEMENT', 'THREEFOLD_REPETITION', 'FIFTY_MOVE_RULE', 'TIMEOUT'];
 const PROMOTIONS = [['q', 'Q', 'Dronning'], ['r', 'R', 'Tårn'], ['b', 'B', 'Løper'], ['n', 'N', 'Springer']] as const;
 
 /**
@@ -36,15 +33,9 @@ export function Live({ game: server, canAct, engineAllowed, viewerIsBlack, onCha
   const engineOn = engineAllowed && engine;
   const [promotion, setPromotion] = useState<{ from: string; to: string; colour: 'w' | 'b' } | null>(null);
   const [error, setError] = useState<ApiError | null>(null);
-  const [finishResult, setFinishResult] = useState<GameResult | ''>('');
-  const [termination, setTermination] = useState<Termination>('RESIGNATION');
+  const [finishing, setFinishing] = useState(false);
   const [busy, setBusy] = useState(false);
   const lines = useEngineLines(fen, engineOn);
-
-  function pickResult(result: GameResult) {
-    setFinishResult(result);
-    setTermination(result === 'DRAW' ? 'AGREEMENT' : 'RESIGNATION');
-  }
 
   function onMove(from: string, to: string): boolean {
     const chess = new Chess(fen);
@@ -57,11 +48,11 @@ export function Live({ game: server, canAct, engineAllowed, viewerIsBlack, onCha
     return play(from + to);
   }
 
-  async function act(path: string, body: object) {
+  async function drop() {
     setBusy(true);
     setError(null);
     try {
-      onChange(await api.post<Game>(`/api/games/${game.id}/${path}`, body));
+      onChange(await api.post<Game>(`/api/games/${game.id}/abort`, {}));
     } catch (e) {
       setError(e as ApiError);
     } finally {
@@ -76,7 +67,7 @@ export function Live({ game: server, canAct, engineAllowed, viewerIsBlack, onCha
     const yes = await confirmDialog(restartable
       ? { title: 'Starte partiet på nytt?', body: 'Trekkene og klokken slettes, og partiet kan spilles igjen.', action: 'Start på nytt', danger: true }
       : { title: 'Avbryte partiet?', body: 'Det blir ikke registrert noe resultat.', action: 'Avbryt partiet', cancel: 'Spill videre', danger: true });
-    if (yes) await act('abort', {});
+    if (yes) await drop();
   }
 
   const [top, bottom] = orientation === 'white' ? (['BLACK', 'WHITE'] as const) : (['WHITE', 'BLACK'] as const);
@@ -112,14 +103,15 @@ export function Live({ game: server, canAct, engineAllowed, viewerIsBlack, onCha
           </div>
         </BoardFrame>
         {strip(bottom)}
-        <div className="mt-1 flex flex-wrap items-center gap-2 max-sm:[&_a]:px-3.5 max-sm:[&_button]:px-3.5">
-          {canAct && <Button variant="quiet" aria-label="Angre siste trekk" disabled={game.plyCount === 0} onClick={undo}><Undo2 size={20} aria-hidden="true" />Angre</Button>}
-          <Button variant="quiet" aria-label="Snu brettet" onClick={() => setOrientation(orientation === 'white' ? 'black' : 'white')}><FlipVertical2 size={20} aria-hidden="true" />Snu</Button>
-          {canAct && game.timeControl && <LinkButton to={`/matches/${game.id}/klokke`} aria-label="Åpne sjakkur"><Timer size={20} aria-hidden="true" />Sjakkur</LinkButton>}
-          <span className="ml-auto flex items-center gap-1">
-            <span className={`hidden text-sm text-sage transition-opacity sm:inline duration-300 ${saving ? 'opacity-100 delay-700' : 'opacity-0'}`} aria-hidden={!saving}>Lagrer …</span>
-            <SoundToggle />
+        <div className="mt-1.5 flex items-stretch gap-2">
+          {canAct && <Tool icon={Undo2} label="Angre" aria-label="Angre siste trekk" disabled={game.plyCount === 0} onClick={undo} />}
+          <Tool icon={FlipVertical2} label="Snu" aria-label="Snu brettet" onClick={() => setOrientation(orientation === 'white' ? 'black' : 'white')} />
+          {canAct && game.timeControl && <Link viewTransition to={`/matches/${game.id}/klokke`} aria-label="Åpne sjakkur" className={TOOL}><Timer size={22} aria-hidden="true" />Sjakkur</Link>}
+          {canAct && <Tool icon={Flag} label="Ferdig" aria-label="Ferdig: registrer resultatet" className="bg-brass! text-ink" onClick={() => setFinishing(true)} />}
+          <span className="ml-auto flex items-center gap-1 max-sm:hidden">
+            <span className={`text-sm text-sage transition-opacity duration-300 ${saving ? 'opacity-100 delay-700' : 'opacity-0'}`} aria-hidden={!saving}>Lagrer …</span>
           </span>
+          <span className="grid place-items-center"><SoundToggle /></span>
         </div>
       </div>
 
@@ -132,26 +124,20 @@ export function Live({ game: server, canAct, engineAllowed, viewerIsBlack, onCha
           <MoveList game={game} className="h-64" />
         </section>
         {canAct && (
-          <section className="panel flex flex-col gap-4 p-5">
-            <div>
-              <h2 className="text-xl">Avslutt partiet</h2>
-              <p className="mt-1 text-sm text-sage">Sjakkmatt og patt avslutter partiet av seg selv.</p>
-            </div>
-            <ResultPicker name="finish" value={finishResult} onChange={pickResult} />
-            {finishResult && (
-              <SelectField label="Hvordan" value={termination} onChange={(e) => setTermination(e.target.value as Termination)}>
-                {(finishResult === 'DRAW' ? DRAW_ENDINGS : WIN_ENDINGS).map((t) => (
-                  <option key={t} value={t}>{TERMINATION_LABEL[t]}</option>
-                ))}
-              </SelectField>
-            )}
-            <div className="flex flex-wrap gap-3">
-              <Button variant="primary" disabled={!finishResult || busy} onClick={() => finishResult && void act('finish', { result: finishResult, termination })}>Registrer resultat</Button>
-              <Button variant="quiet" disabled={busy} onClick={() => void abort()}>{restartable ? 'Start på nytt' : 'Avbryt partiet'}</Button>
-            </div>
-          </section>
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+            <Button variant="quiet" disabled={busy} onClick={() => void abort()}>{restartable ? 'Start på nytt' : 'Avbryt partiet'}</Button>
+            <p className="flex-1 basis-48 text-sm text-sage">Sjakkmatt og patt på brettet avslutter partiet av seg selv.</p>
+          </div>
         )}
       </div>
+      {finishing && <ResultSheet game={game} path="finish" hasMoves={game.plyCount > 0} closeLabel="Spill videre" onClose={() => setFinishing(false)} onDone={onChange} />}
     </div>
   );
+}
+
+const TOOL = 'press flex min-h-14 min-w-0 flex-1 flex-col items-center justify-center gap-0.5 rounded-xl bg-raise px-1 text-sm font-bold hover:bg-raise-2 disabled:opacity-40 sm:max-w-28';
+
+/** A picture and a word, the same size as its neighbours, so a phone has room for all of them on one row. */
+function Tool({ icon: Icon, label, className = '', ...props }: ButtonHTMLAttributes<HTMLButtonElement> & { icon: LucideIcon; label: string }) {
+  return <button type="button" {...props} className={`${TOOL} ${className}`}><Icon size={22} aria-hidden="true" />{label}</button>;
 }

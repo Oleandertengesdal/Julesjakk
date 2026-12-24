@@ -124,6 +124,22 @@ class LiveUpdatesTest extends ApiIntegrationTest {
     }
 
     @Test
+    void everyoneHearsWhenAGameStartsOrEndsButNotAboutEachMove() throws Exception {
+        BlockingQueue<JsonNode> all = subscribe(connect(kariToken), "/topic/games/0");
+        long game = startLive(kari, ola);
+        JsonNode started = await(all, m -> m.get("status").asText().equals("LIVE"));
+        assertThat(started.get("type").asText()).isEqualTo("changed");
+        assertThat(started.get("gameId").asLong()).isEqualTo(game);
+        assertThat(started.size()).isEqualTo(3);
+
+        move(game, "e4", 0);
+        move(game, "e5", 1);
+        mvc.perform(as(jsonPost("/api/games/" + game + "/finish", Map.of("result", "DRAW")), kariToken)).andReturn();
+        // The very next message is the end: nothing was sent for the moves.
+        assertThat(all.poll(5, TimeUnit.SECONDS).get("status").asText()).isEqualTo("PENDING");
+    }
+
+    @Test
     void connectingWithADisabledAccountIsRefused() throws Exception {
         jdbc.update("UPDATE app_user SET enabled = FALSE WHERE id = ?", kari);
         assertThat(catchThrowable(() -> connect(kariToken))).isNotNull();
